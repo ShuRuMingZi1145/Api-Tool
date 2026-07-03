@@ -1,0 +1,160 @@
+{% extends "base.html" %}
+{% block title %}用户管理 - API Tool Server{% endblock %}
+{% block content %}
+<div class="dashboard">
+    <div class="dashboard-header">
+        <h1>用户管理</h1>
+        <div>
+            <a href="/web/dashboard" class="btn-logout" style="text-decoration:none">返回面板</a>
+            <button onclick="logout()" class="btn-logout" style="margin-left:8px">退出登录</button>
+        </div>
+    </div>
+
+    <div class="card">
+        <h3>所有用户</h3>
+        <div class="card-body">
+            <div id="loading">加载中...</div>
+            <div id="errorMsg" class="error-msg" style="display:none"></div>
+            <table id="userTable" style="width:100%;border-collapse:collapse;display:none">
+                <thead>
+                    <tr style="border-bottom:2px solid #333;text-align:left">
+                        <th style="padding:8px">ID</th>
+                        <th style="padding:8px">邮箱</th>
+                        <th style="padding:8px">手机号</th>
+                        <th style="padding:8px">用户名</th>
+                        <th style="padding:8px">状态</th>
+                        <th style="padding:8px">角色</th>
+                        <th style="padding:8px">注册时间</th>
+                        <th style="padding:8px">操作</th>
+                    </tr>
+                </thead>
+                <tbody id="userTableBody"></tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<script>
+const API_BASE = '';
+
+function getToken() {
+    return localStorage.getItem('access_token');
+}
+
+async function apiFetch(path, options = {}) {
+    const token = getToken();
+    const res = await fetch(API_BASE + path, {
+        ...options,
+        headers: {
+            'Content-Type': 'application/json',
+            ...(token ? {'Authorization': `Bearer ${token}`} : {}),
+            ...options.headers,
+        },
+    });
+    if (res.status === 401) {
+        const refresh = localStorage.getItem('refresh_token');
+        if (refresh) {
+            const r = await fetch(API_BASE + '/api/auth/refresh', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({refresh_token: refresh})
+            });
+            if (r.ok) {
+                const data = await r.json();
+                localStorage.setItem('access_token', data.access_token);
+                localStorage.setItem('refresh_token', data.refresh_token);
+                return apiFetch(path, options);
+            }
+        }
+        window.location.href = '/web/login';
+        throw new Error('Unauthorized');
+    }
+    if (res.status === 403) {
+        document.getElementById('errorMsg').textContent = '没有管理员权限';
+        document.getElementById('errorMsg').style.display = 'block';
+        throw new Error('Forbidden');
+    }
+    if (!res.ok) {
+        const data = await res.json();
+        throw new Error(data.detail || 'Request failed');
+    }
+    return res.json();
+}
+
+async function loadUsers() {
+    try {
+        const users = await apiFetch('/api/admin/users');
+        const tbody = document.getElementById('userTableBody');
+        tbody.innerHTML = '';
+        users.forEach(u => {
+            const tr = document.createElement('tr');
+            tr.style.borderBottom = '1px solid #333';
+            tr.innerHTML = `
+                <td style="padding:8px">${u.id}</td>
+                <td style="padding:8px">${u.email || '-'}</td>
+                <td style="padding:8px">${u.phone_number || '-'}</td>
+                <td style="padding:8px">${u.username}</td>
+                <td style="padding:8px">${u.is_active ? '✅ 正常' : '❌ 禁用'}</td>
+                <td style="padding:8px">${u.is_admin ? '管理员' : '用户'}</td>
+                <td style="padding:8px">${new Date(u.created_at).toLocaleString()}</td>
+                <td style="padding:8px">
+                    <button onclick="toggleActive(${u.id}, ${!u.is_active})" class="btn-sm">${u.is_active ? '禁用' : '启用'}</button>
+                    <button onclick="toggleAdmin(${u.id}, ${!u.is_admin})" class="btn-sm">${u.is_admin ? '取消管理' : '设为管理'}</button>
+                    <button onclick="deleteUser(${u.id}, '${u.username}')" class="btn-sm btn-danger">删除</button>
+                </td>
+            `;
+            tbody.appendChild(tr);
+        });
+        document.getElementById('loading').style.display = 'none';
+        document.getElementById('userTable').style.display = 'table';
+    } catch (err) {
+        document.getElementById('loading').textContent = '加载失败: ' + err.message;
+    }
+}
+
+async function toggleActive(userId, active) {
+    try {
+        await apiFetch(`/api/admin/users/${userId}`, {
+            method: 'PATCH',
+            body: JSON.stringify({is_active: active})
+        });
+        loadUsers();
+    } catch (err) {
+        document.getElementById('errorMsg').textContent = err.message;
+        document.getElementById('errorMsg').style.display = 'block';
+    }
+}
+
+async function toggleAdmin(userId, admin) {
+    try {
+        await apiFetch(`/api/admin/users/${userId}`, {
+            method: 'PATCH',
+            body: JSON.stringify({is_admin: admin})
+        });
+        loadUsers();
+    } catch (err) {
+        document.getElementById('errorMsg').textContent = err.message;
+        document.getElementById('errorMsg').style.display = 'block';
+    }
+}
+
+async function deleteUser(userId, username) {
+    if (!confirm(`确定要删除用户「${username}」吗？此操作不可撤销。`)) return;
+    try {
+        await apiFetch(`/api/admin/users/${userId}`, {method: 'DELETE'});
+        loadUsers();
+    } catch (err) {
+        document.getElementById('errorMsg').textContent = err.message;
+        document.getElementById('errorMsg').style.display = 'block';
+    }
+}
+
+function logout() {
+    localStorage.removeItem('access_token');
+    localStorage.removeItem('refresh_token');
+    window.location.href = '/web/login';
+}
+
+loadUsers();
+</script>
+{% endblock %}

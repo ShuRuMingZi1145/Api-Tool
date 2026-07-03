@@ -36,8 +36,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -72,6 +75,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -262,6 +267,145 @@ object FileOps {
     }
 }
 
+object AuthManager {
+    private const val PREFS_NAME = "apitool_auth"
+    private const val KEY_TOKEN = "access_token"
+    private const val KEY_REFRESH = "refresh_token"
+    private const val KEY_EMAIL = "email"
+    private const val KEY_USERNAME = "username"
+    private const val KEY_USER_ID = "user_id"
+
+    private const val BASE_URL = "http://60.18.38.162:8000"
+
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun loadSession(ctx: Context): AuthSession? {
+        val prefs = prefs(ctx)
+        val token = prefs.getString(KEY_TOKEN, null) ?: return null
+        return AuthSession(
+            accessToken = token,
+            refreshToken = prefs.getString(KEY_REFRESH, "") ?: "",
+            email = prefs.getString(KEY_EMAIL, "") ?: "",
+            username = prefs.getString(KEY_USERNAME, "") ?: "",
+            userId = prefs.getInt(KEY_USER_ID, 0),
+        )
+    }
+
+    fun saveSession(ctx: Context, session: AuthSession) {
+        prefs(ctx).edit().apply {
+            putString(KEY_TOKEN, session.accessToken)
+            putString(KEY_REFRESH, session.refreshToken)
+            putString(KEY_EMAIL, session.email)
+            putString(KEY_USERNAME, session.username)
+            putInt(KEY_USER_ID, session.userId)
+            apply()
+        }
+    }
+
+    fun clearSession(ctx: Context) {
+        prefs(ctx).edit().clear().apply()
+    }
+
+    fun apiPost(endpoint: String, body: String, token: String? = null): Triple<Int, String, String> {
+        try {
+            val url = java.net.URL("$BASE_URL$endpoint")
+            val conn = url.openConnection() as java.net.HttpURLConnection
+            conn.requestMethod = "POST"
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json")
+            if (token != null) conn.setRequestProperty("Authorization", "Bearer $token")
+            conn.connectTimeout = 10000
+            conn.readTimeout = 10000
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val response = try {
+                conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
+            } catch (_: Exception) {
+                conn.errorStream?.bufferedReader(Charsets.UTF_8)?.readText() ?: ""
+            }
+            conn.disconnect()
+            return Triple(code, response, "")
+        } catch (e: Exception) {
+            return Triple(0, "", e.message ?: "Network error")
+        }
+    }
+
+    fun apiGet(endpoint: String, token: String): Triple<Int, String, String> {
+        try {
+            val url = java.net.URL("$BASE_URL$endpoint")
+            val conn = url.openConnection() as java.net.HttpURLConnection
+            conn.requestMethod = "GET"
+            conn.setRequestProperty("Authorization", "Bearer $token")
+            conn.connectTimeout = 10000
+            conn.readTimeout = 10000
+            val code = conn.responseCode
+            if (code in 200..299) {
+                val response = conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
+                conn.disconnect()
+                return Triple(code, response, "")
+            } else {
+                conn.disconnect()
+                return Triple(code, "", "HTTP $code")
+            }
+        } catch (e: Exception) {
+            return Triple(0, "", e.message ?: "Network error")
+        }
+    }
+
+    fun syncConversationsUpload(token: String, jsonBody: String): String? {
+        return try {
+            val url = java.net.URL("$BASE_URL/api/conversations/sync")
+            val conn = url.openConnection() as java.net.HttpURLConnection
+            conn.requestMethod = "POST"
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json")
+            conn.setRequestProperty("Authorization", "Bearer $token")
+            conn.connectTimeout = 10000
+            conn.readTimeout = 10000
+            conn.outputStream.use { it.write(jsonBody.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val resp = try {
+                conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
+            } catch (_: Exception) {
+                conn.errorStream?.bufferedReader(Charsets.UTF_8)?.readText() ?: ""
+            }
+            conn.disconnect()
+            if (code == 200) null else resp.take(200)
+        } catch (e: Exception) {
+            e.message
+        }
+    }
+
+    fun syncConversationsDownload(token: String): String? {
+        return try {
+            val url = java.net.URL("$BASE_URL/api/conversations")
+            val conn = url.openConnection() as java.net.HttpURLConnection
+            conn.requestMethod = "GET"
+            conn.setRequestProperty("Authorization", "Bearer $token")
+            conn.connectTimeout = 10000
+            conn.readTimeout = 10000
+            val code = conn.responseCode
+            val resp = try {
+                conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
+            } catch (_: Exception) {
+                conn.errorStream?.bufferedReader(Charsets.UTF_8)?.readText() ?: ""
+            }
+            conn.disconnect()
+            if (code == 200) resp else null
+        } catch (e: Exception) {
+            null
+        }
+    }
+}
+
+data class AuthSession(
+    val accessToken: String,
+    val refreshToken: String,
+    val email: String,
+    val username: String,
+    val userId: Int,
+)
+
 object ConfigStorage {
     private const val DIR_NAME = "API Tool配置文件"
     private const val FILE_NAME = "providers.json"
@@ -397,6 +541,49 @@ object ConfigStorage {
         return ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
     }
 }
+
+fun conversationsToSyncJson(conversations: List<Conversation>): String =
+    JSONObject().apply {
+        put("conversations", JSONArray().apply {
+            conversations.forEach { c ->
+                put(JSONObject().apply {
+                    put("id", c.id)
+                    put("title", c.title)
+                    put("createdAt", c.createdAt)
+                    put("providerIndex", c.providerIndex)
+                    put("messages", JSONArray().apply {
+                        c.messages.forEach { m ->
+                            put(JSONObject().apply {
+                                put("role", m.role)
+                                put("content", m.content)
+                                m.reasoningContent?.let { put("reasoningContent", it) }
+                            })
+                        }
+                    })
+                })
+            }
+        })
+    }.toString()
+
+fun parseConversationsFromJson(jsonText: String): List<Conversation> = try {
+    val root = JSONArray(jsonText)
+    (0 until root.length()).map { i ->
+        val obj = root.getJSONObject(i)
+        val msgs = obj.optJSONArray("messages")?.let { ma ->
+            (0 until ma.length()).map { mi ->
+                val mo = ma.getJSONObject(mi)
+                ChatMessage(mo.getString("role"), mo.getString("content"), mo.optString("reasoningContent", "").takeIf { it.isNotEmpty() })
+            }
+        } ?: emptyList()
+        Conversation(
+            id = obj.getString("id"),
+            title = obj.optString("title", "新对话"),
+            createdAt = obj.getLong("createdAt"),
+            messages = msgs,
+            providerIndex = obj.optInt("providerIndex", 0)
+        )
+    }
+} catch (_: Exception) { emptyList() }
 
 object ApiService {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -991,7 +1178,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-enum class Screen { Home, Settings, Setup }
+enum class Screen { Home, Settings, Setup, Login }
 
 @Composable
 fun MainApp(appContext: Context) {
@@ -1005,6 +1192,7 @@ fun MainApp(appContext: Context) {
     var currentProject by remember { mutableStateOf<Project?>(null) }
     var refreshingProject by remember { mutableStateOf(false) }
     val envSelections = remember { mutableStateListOf<EnvSelection>() }
+    var currentAuth by remember { mutableStateOf(AuthManager.loadSession(appContext)) }
 
     LaunchedEffect(Unit) {
         val (p, c, e) = ConfigStorage.load(appContext)
@@ -1023,11 +1211,36 @@ fun MainApp(appContext: Context) {
             }
         }
         projects = FileOps.loadProjects(appContext)
+        // Sync from server if logged in
+        val auth = AuthManager.loadSession(appContext)
+        if (auth != null) {
+            kotlin.concurrent.thread {
+                val serverJson = AuthManager.syncConversationsDownload(auth.accessToken)
+                if (serverJson != null) {
+                    val serverConvs = parseConversationsFromJson(serverJson)
+                    if (serverConvs.isNotEmpty()) {
+                        val localIds = conversations.map { it.id }.toSet()
+                        val merged = serverConvs.filter { it.id !in localIds }
+                        if (merged.isNotEmpty()) {
+                            conversations.addAll(merged)
+                            if (currentConvId.isEmpty()) currentConvId = conversations.last().id
+                            ConfigStorage.save(appContext, providers, conversations, envSelections)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     LaunchedEffect(providers.toList(), conversations.toList(), envSelections.toList()) {
         if (providers.isNotEmpty() || envSelections.isNotEmpty()) {
             ConfigStorage.save(appContext, providers, conversations, envSelections)
+        }
+        // Upload conversations to server if logged in
+        val auth = AuthManager.loadSession(appContext)
+        if (auth != null && conversations.isNotEmpty()) {
+            val json = conversationsToSyncJson(conversations)
+            AuthManager.syncConversationsUpload(auth.accessToken, json)
         }
     }
 
@@ -1153,6 +1366,13 @@ fun MainApp(appContext: Context) {
                         if (idx >= 0) conversations[idx] = updated
                     },
                     onNavigateToSettings = { currentScreen = Screen.Settings },
+                    onNavigateToLogin = { currentScreen = Screen.Login },
+                    onLogout = {
+                        AuthManager.clearSession(appContext)
+                        currentAuth = null
+                    },
+                    isLoggedIn = currentAuth != null,
+                    username = currentAuth?.username ?: "",
                     onNewChat = {
                         val c = Conversation()
                         conversations.add(c)
@@ -1174,6 +1394,15 @@ fun MainApp(appContext: Context) {
             providers = providers,
             envSelections = envSelections,
             onBack = { currentScreen = Screen.Home }
+        )
+        Screen.Login -> LoginScreen(
+            appContext = appContext,
+            onBack = { currentScreen = Screen.Home },
+            onLoginSuccess = { session ->
+                AuthManager.saveSession(appContext, session)
+                currentAuth = session
+                currentScreen = Screen.Home
+            }
         )
         Screen.Setup -> SetupWizard(
             envSelections = envSelections,
@@ -1200,6 +1429,10 @@ fun HomeScreen(
     appContext: Context,
     onUpdateConversation: (Conversation) -> Unit,
     onNavigateToSettings: () -> Unit,
+    onNavigateToLogin: () -> Unit,
+    onLogout: () -> Unit,
+    isLoggedIn: Boolean,
+    username: String,
     onNewChat: () -> Unit,
     onSwitchConversation: (Conversation) -> Unit,
     onDeleteConversation: (Conversation) -> Unit
@@ -2399,102 +2632,173 @@ fun HomeScreen(
                         .background(MaterialTheme.colorScheme.surface)
                         .padding(16.dp)
                 ) {
-                    Column(modifier = Modifier.padding(top = 48.dp)) {
-                        Text(
-                            text = "菜单",
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(modifier = Modifier.height(24.dp))
-                        TextButton(onClick = { onNewChat(); menuOpen = false }) {
-                            Text("新对话", style = MaterialTheme.typography.bodyLarge)
-                        }
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        var searchQuery by remember { mutableStateOf("") }
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            placeholder = { Text("搜索对话...") },
-                            singleLine = true,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                unfocusedBorderColor = MaterialTheme.colorScheme.outline
-                            )
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        if (conversations.isEmpty()) {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp)
+                                .padding(top = 48.dp)
+                        ) {
                             Text(
-                                text = "暂无历史对话",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = "菜单",
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
-                        } else {
-                            val filtered = if (searchQuery.isBlank()) conversations
-                                else conversations.filter { it.title.contains(searchQuery, ignoreCase = true) }
-                            val grouped = filtered.sortedByDescending { it.createdAt }
-                                .groupBy { conv ->
-                                    providers.getOrNull(conv.providerIndex)?.let { it.customName.ifEmpty { it.modelName } } ?: "默认"
-                                }
-                            grouped.forEach { (providerName, convs) ->
-                                Text(
-                                    text = "🤖 $providerName",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
+                            Spacer(modifier = Modifier.height(24.dp))
+                            TextButton(onClick = { onNewChat(); menuOpen = false }) {
+                                Text("新对话", style = MaterialTheme.typography.bodyLarge)
+                            }
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            var searchQuery by remember { mutableStateOf("") }
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                placeholder = { Text("搜索对话...") },
+                                singleLine = true,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                    unfocusedBorderColor = MaterialTheme.colorScheme.outline
                                 )
-                                convs.forEach { conv ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { menuOpen = false; onSwitchConversation(conv) }
-                                            .padding(vertical = 6.dp, horizontal = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = conv.title,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                maxLines = 1,
-                                                color = if (conv.id == conversation.id)
-                                                    MaterialTheme.colorScheme.primary
-                                                else MaterialTheme.colorScheme.onSurface
-                                            )
-                                            Text(
-                                                text = conv.messages.size.let { "$it 条消息" },
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        var showMore by remember { mutableStateOf(false) }
-                                        Box {
-                                            IconButton(
-                                                onClick = { showMore = true },
-                                                modifier = Modifier.size(32.dp)
-                                            ) {
-                                                Icon(Icons.Default.MoreVert, contentDescription = "更多", modifier = Modifier.size(18.dp))
-                                            }
-                                            DropdownMenu(
-                                                expanded = showMore,
-                                                onDismissRequest = { showMore = false }
-                                            ) {
-                                                DropdownMenuItem(
-                                                    text = { Text("删除", color = MaterialTheme.colorScheme.error) },
-                                                    onClick = {
-                                                        showMore = false
-                                                        deleteConfirmConv = conv
-                                                    }
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            if (conversations.isEmpty()) {
+                                Text(
+                                    text = "暂无历史对话",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                val filtered = if (searchQuery.isBlank()) conversations
+                                    else conversations.filter { it.title.contains(searchQuery, ignoreCase = true) }
+                                val grouped = filtered.sortedByDescending { it.createdAt }
+                                    .groupBy { conv ->
+                                        providers.getOrNull(conv.providerIndex)?.let { it.customName.ifEmpty { it.modelName } } ?: "默认"
+                                    }
+                                grouped.forEach { (providerName, convs) ->
+                                    Text(
+                                        text = "🤖 $providerName",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
+                                    )
+                                    convs.forEach { conv ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { menuOpen = false; onSwitchConversation(conv) }
+                                                .padding(vertical = 6.dp, horizontal = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = conv.title,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    maxLines = 1,
+                                                    color = if (conv.id == conversation.id)
+                                                        MaterialTheme.colorScheme.primary
+                                                    else MaterialTheme.colorScheme.onSurface
                                                 )
+                                                Text(
+                                                    text = conv.messages.size.let { "$it 条消息" },
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            var showMore by remember { mutableStateOf(false) }
+                                            Box {
+                                                IconButton(
+                                                    onClick = { showMore = true },
+                                                    modifier = Modifier.size(32.dp)
+                                                ) {
+                                                    Icon(Icons.Default.MoreVert, contentDescription = "更多", modifier = Modifier.size(18.dp))
+                                                }
+                                                DropdownMenu(
+                                                    expanded = showMore,
+                                                    onDismissRequest = { showMore = false }
+                                                ) {
+                                                    DropdownMenuItem(
+                                                        text = { Text("删除", color = MaterialTheme.colorScheme.error) },
+                                                        onClick = {
+                                                            showMore = false
+                                                            deleteConfirmConv = conv
+                                                        }
+                                                    )
+                                                }
                                             }
                                         }
                                     }
-                                }
-                                if (grouped.keys.last() != providerName) {
-                                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                                    if (grouped.keys.last() != providerName) {
+                                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                                    }
                                 }
                             }
+                        }
+
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        var showAccountMenu by remember { mutableStateOf(false) }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { if (!isLoggedIn) onNavigateToLogin() }
+                                .padding(start = 20.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "👤",
+                                style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.padding(end = 8.dp)
+                            )
+                            Text(
+                                text = if (isLoggedIn) username else "立即登录",
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f),
+                                color = if (isLoggedIn) MaterialTheme.colorScheme.onSurface
+                                        else MaterialTheme.colorScheme.primary
+                            )
+                            if (isLoggedIn) {
+                                IconButton(onClick = { showAccountMenu = true }) {
+                                    Icon(Icons.Default.Settings, contentDescription = "账户设置", modifier = Modifier.size(20.dp))
+                                }
+                            }
+                        }
+                        if (showAccountMenu) {
+                            AlertDialog(
+                                onDismissRequest = { showAccountMenu = false },
+                                title = { Text("账户") },
+                                text = {
+                                    Column {
+                                        TextButton(
+                                            onClick = {
+                                                showAccountMenu = false
+                                                onLogout()
+                                            },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text("退出登录", color = MaterialTheme.colorScheme.error)
+                                        }
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        TextButton(
+                                            onClick = {
+                                                showAccountMenu = false
+                                                onLogout()
+                                                onNavigateToLogin()
+                                            },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text("添加新账号")
+                                        }
+                                    }
+                                },
+                                confirmButton = {
+                                    TextButton(onClick = { showAccountMenu = false }) {
+                                        Text("取消")
+                                    }
+                                }
+                            )
                         }
                     }
                 }
@@ -3066,6 +3370,286 @@ fun SetupWizard(envSelections: MutableList<EnvSelection>, onComplete: () -> Unit
                 editingEnv = null
             }
         )
+    }
+}
+
+private fun getSimPhoneNumber(context: Context): String {
+    return try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val subManager = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as android.telephony.SubscriptionManager
+            subManager.activeSubscriptionInfoList?.forEach { sub ->
+                val num = sub.number
+                if (!num.isNullOrBlank() && num.length >= 7) return num
+            }
+        }
+        val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as android.telephony.TelephonyManager
+        val num = tm.line1Number
+        if (!num.isNullOrBlank() && num.length >= 7) return num else ""
+    } catch (_: Exception) { "" }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LoginScreen(
+    appContext: Context,
+    onBack: () -> Unit,
+    onLoginSuccess: (AuthSession) -> Unit,
+) {
+    var tabIndex by remember { mutableIntStateOf(0) }
+    val tabs = listOf("登录", "注册")
+    var isEmailMode by remember { mutableStateOf(true) }
+    var emailOrPhone by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
+    var verificationCode by remember { mutableStateOf("") }
+    var codeSent by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf("") }
+    var sendCodeLoading by remember { mutableStateOf(false) }
+    var simPhoneNumber by remember { mutableStateOf("") }
+    var simVerified by remember { mutableStateOf(false) }
+
+    val simPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { granted ->
+        if (granted.values.any { it }) {
+            simPhoneNumber = getSimPhoneNumber(appContext)
+            simVerified = simPhoneNumber.isNotBlank()
+            if (simVerified && tabIndex == 1 && !isEmailMode) {
+                emailOrPhone = simPhoneNumber
+            }
+        }
+    }
+
+    LaunchedEffect(tabIndex, isEmailMode, simVerified) {
+        if (!isEmailMode && !simVerified) {
+            val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+                Manifest.permission.READ_PHONE_NUMBERS else Manifest.permission.READ_PHONE_STATE
+            if (ContextCompat.checkSelfPermission(appContext, perm) == PackageManager.PERMISSION_GRANTED) {
+                simPhoneNumber = getSimPhoneNumber(appContext)
+                simVerified = simPhoneNumber.isNotBlank()
+                if (simVerified) emailOrPhone = simPhoneNumber
+            } else {
+                simPermissionLauncher.launch(arrayOf(perm))
+            }
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(tabs[tabIndex]) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.Default.ArrowBack, contentDescription = "返回")
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .padding(innerPadding)
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(24.dp)
+        ) {
+            TabRow(selectedTabIndex = tabIndex) {
+                tabs.forEachIndexed { i, title ->
+                    Tab(selected = tabIndex == i, onClick = { tabIndex = i; errorMsg = ""; codeSent = false },
+                        text = { Text(title) })
+                }
+            }
+            Spacer(modifier = Modifier.height(24.dp))
+
+            Row(modifier = Modifier.fillMaxWidth()) {
+                Text("使用", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(end = 8.dp))
+                TextButton(onClick = { isEmailMode = !isEmailMode; errorMsg = "" }) {
+                    Text(if (isEmailMode) "邮箱" else "手机号")
+                }
+                Text(if (isEmailMode) "登录/注册" else "登录/注册", style = MaterialTheme.typography.bodyMedium)
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+
+            if (isEmailMode) {
+                OutlinedTextField(
+                    value = emailOrPhone, onValueChange = { emailOrPhone = it; errorMsg = "" },
+                    label = { Text("邮箱") }, modifier = Modifier.fillMaxWidth(),
+                    singleLine = true, placeholder = { Text("example@mail.com") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email)
+                )
+            } else {
+                OutlinedTextField(
+                    value = emailOrPhone, onValueChange = {
+                        emailOrPhone = it; errorMsg = ""
+                        if (simVerified && it != simPhoneNumber) {
+                            simVerified = false
+                        }
+                    },
+                    label = { Text("手机号") }, modifier = Modifier.fillMaxWidth(),
+                    singleLine = true, placeholder = { Text("+8613800138000") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone)
+                )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+
+            if (tabIndex == 1) {
+                // Register: username field
+                OutlinedTextField(
+                    value = username, onValueChange = { username = it; errorMsg = "" },
+                    label = { Text("用户名") }, modifier = Modifier.fillMaxWidth(),
+                    singleLine = true, placeholder = { Text("字母数字下划线") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii)
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+
+            OutlinedTextField(
+                value = password, onValueChange = { password = it; errorMsg = "" },
+                label = { Text("密码") }, modifier = Modifier.fillMaxWidth(),
+                singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                placeholder = { Text("至少 6 位") },
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password)
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+
+            if (!isEmailMode && simVerified) {
+                val msg = if (tabIndex == 0) "本机号码 - 无需密码" else "本机号码已验证"
+                Text(msg, color = Color(0xFF4CAF50), style = MaterialTheme.typography.bodySmall)
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+
+            if (tabIndex == 1 && (isEmailMode || !simVerified)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = verificationCode, onValueChange = { verificationCode = it; errorMsg = "" },
+                        label = { Text("验证码") }, modifier = Modifier.weight(1f),
+                        singleLine = true, placeholder = { Text("6位数字") },
+                        enabled = codeSent,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(
+                        onClick = {
+                            sendCodeLoading = true; errorMsg = ""
+                            kotlin.concurrent.thread {
+                                val endpoint = if (isEmailMode) "/api/auth/send-verification" else "/api/auth/send-phone-verification"
+                                val key = if (isEmailMode) "email" else "phone_number"
+                                val (code, resp, err) = AuthManager.apiPost(endpoint,
+                                    """{"$key":"$emailOrPhone"}""")
+                                sendCodeLoading = false
+                                if (code == 200) {
+                                    codeSent = true
+                                } else {
+                                    errorMsg = try {
+                                        JSONObject(resp).optString("detail", err.ifEmpty { "发送失败" })
+                                    } catch (_: Exception) { err.ifEmpty { "发送失败" } }
+                                }
+                            }
+                        },
+                        enabled = emailOrPhone.isNotBlank() && !sendCodeLoading,
+                        modifier = Modifier.height(56.dp)
+                    ) {
+                        Text(if (sendCodeLoading) "..." else "发送验证码")
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+
+            if (errorMsg.isNotEmpty()) {
+                Text(errorMsg, color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall)
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+
+            Button(
+                onClick = {
+                    loading = true; errorMsg = ""
+                    kotlin.concurrent.thread {
+                        try {
+                            val endpoint: String
+                            val body: String
+                            if (tabIndex == 0) {
+                                endpoint = "/api/auth/login"
+                                val key = if (isEmailMode) "email" else "phone_number"
+                                val pwd = if (simVerified) "" else password
+                                body = """{"$key":"$emailOrPhone","password":"$pwd","sim_verified":$simVerified}"""
+                            } else {
+                                endpoint = "/api/auth/register"
+                                val parts = mutableListOf<String>()
+                                val key = if (isEmailMode) "email" else "phone_number"
+                                parts.add(""""$key":"$emailOrPhone"""")
+                                if (verificationCode.length == 6) {
+                                    parts.add(""""verification_code":"$verificationCode"""")
+                                }
+                                if (simVerified) {
+                                    parts.add(""""sim_verified":true""")
+                                }
+                                parts.add(""""username":"$username"""")
+                                parts.add(""""password":"$password"""")
+                                body = "{${parts.joinToString(",")}}"
+                            }
+
+                            val (code, resp, err) = AuthManager.apiPost(endpoint, body)
+
+                            if (code == 200) {
+                                if (tabIndex == 0) {
+                                    val json = JSONObject(resp)
+                                    val token = json.getString("access_token")
+                                    val refresh = json.getString("refresh_token")
+                                    val (pc, pr, pe) = AuthManager.apiGet("/api/user/profile", token)
+                                    if (pc == 200) {
+                                        val profile = JSONObject(pr)
+                                        val session = AuthSession(
+                                            accessToken = token, refreshToken = refresh,
+                                            email = profile.optString("email", emailOrPhone),
+                                            username = profile.getString("username"),
+                                            userId = profile.getInt("id"),
+                                        )
+                                        onLoginSuccess(session)
+                                    }
+                                } else {
+                                    val key = if (isEmailMode) "email" else "phone_number"
+                                    val (lc, lr, le) = AuthManager.apiPost("/api/auth/login",
+                                        """{"$key":"$emailOrPhone","password":"$password","sim_verified":$simVerified}""")
+                                    if (lc == 200) {
+                                        val json = JSONObject(lr)
+                                        val token = json.getString("access_token")
+                                        val refresh = json.getString("refresh_token")
+                                        val session = AuthSession(
+                                            accessToken = token, refreshToken = refresh,
+                                            email = if (isEmailMode) emailOrPhone else "",
+                                            username = username, userId = 0,
+                                        )
+                                        onLoginSuccess(session)
+                                    } else {
+                                        errorMsg = "注册成功，但自动登录失败，请手动登录"
+                                    }
+                                }
+                            } else {
+                                errorMsg = try {
+                                    JSONObject(resp).optString("detail", err.ifEmpty { "请求失败" })
+                                } catch (_: Exception) { err.ifEmpty { "请求失败" } }
+                            }
+                        } catch (e: Exception) {
+                            errorMsg = e.message ?: "未知错误"
+                        }
+                        loading = false
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                enabled = !loading && emailOrPhone.isNotBlank()
+                        && (simVerified || password.length >= 6)
+                        && (tabIndex == 0 || username.length >= 2)
+            ) {
+                if (loading) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary)
+                } else {
+                    Text(tabIndex.let { if (it == 0) "登录" else "注册" })
+                }
+            }
+        }
     }
 }
 

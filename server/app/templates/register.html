@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block title %}注册 - API Tool Server{% endblock %}
+{% block content %}
+<div class="auth-card">
+    <h1>注册</h1>
+    <div style="margin-bottom:16px">
+        <button id="btnEmail" class="tab-btn active" onclick="switchMode('email')">邮箱注册</button>
+        <button id="btnPhone" class="tab-btn" onclick="switchMode('phone')">手机注册</button>
+    </div>
+    <form id="registerForm">
+        <div id="emailGroup" class="form-group">
+            <label for="email">邮箱</label>
+            <input type="email" id="email" name="email" placeholder="your@email.com">
+            <button type="button" id="sendCodeBtn" onclick="sendCode()" style="margin-top:6px;padding:8px;font-size:13px">发送验证码</button>
+            <input type="text" id="code" name="code" placeholder="6 位验证码" maxlength="6" style="margin-top:6px;display:none">
+        </div>
+        <div id="phoneGroup" class="form-group" style="display:none">
+            <label for="phone">手机号</label>
+            <input type="tel" id="phone" name="phone" placeholder="+8613800138000">
+        </div>
+        <div class="form-group">
+            <label for="username">用户名</label>
+            <input type="text" id="username" name="username" required placeholder="字母数字下划线" pattern="^[a-zA-Z0-9_]+$">
+        </div>
+        <div class="form-group">
+            <label for="password">密码</label>
+            <input type="password" id="password" name="password" required placeholder="至少 6 位" minlength="6">
+        </div>
+        <div id="errorMsg" class="error-msg" style="display:none"></div>
+        <button type="submit">注册</button>
+    </form>
+    <p class="auth-link">已有账号？<a href="/web/login">登录</a></p>
+</div>
+
+<script>
+let registerMode = 'email';
+
+function switchMode(mode) {
+    registerMode = mode;
+    document.getElementById('btnEmail').className = 'tab-btn' + (mode === 'email' ? ' active' : '');
+    document.getElementById('btnPhone').className = 'tab-btn' + (mode === 'phone' ? ' active' : '');
+    document.getElementById('emailGroup').style.display = mode === 'email' ? 'block' : 'none';
+    document.getElementById('phoneGroup').style.display = mode === 'phone' ? 'block' : 'none';
+}
+
+async function sendCode() {
+    const email = document.getElementById('email').value;
+    if (!email) { alert('请先输入邮箱'); return; }
+    const btn = document.getElementById('sendCodeBtn');
+    btn.disabled = true;
+    btn.textContent = '发送中...';
+    try {
+        const res = await fetch('/api/auth/send-verification', {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({email})
+        });
+        if (res.ok) {
+            document.getElementById('code').style.display = 'block';
+            btn.textContent = '已发送';
+            setTimeout(() => { btn.disabled = false; btn.textContent = '重新发送'; }, 60000);
+        } else {
+            const data = await res.json();
+            alert(data.detail || '发送失败');
+            btn.disabled = false;
+            btn.textContent = '发送验证码';
+        }
+    } catch (err) {
+        alert('网络错误');
+        btn.disabled = false;
+        btn.textContent = '发送验证码';
+    }
+}
+
+document.getElementById('registerForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errEl = document.getElementById('errorMsg');
+    errEl.style.display = 'none';
+    try {
+        const body = {};
+        if (registerMode === 'email') {
+            body.email = document.getElementById('email').value;
+            const code = document.getElementById('code').value;
+            if (code) body.verification_code = code;
+        } else {
+            body.phone_number = document.getElementById('phone').value;
+        }
+        body.username = document.getElementById('username').value;
+        body.password = document.getElementById('password').value;
+
+        const res = await fetch('/api/auth/register', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(body)
+        });
+        if (!res.ok) {
+            const data = await res.json();
+            errEl.textContent = data.detail || '注册失败';
+            errEl.style.display = 'block';
+            return;
+        }
+        window.location.href = '/web/login?registered=1';
+    } catch (err) {
+        errEl.textContent = '网络错误';
+        errEl.style.display = 'block';
+    }
+});
+</script>
+{% endblock %}

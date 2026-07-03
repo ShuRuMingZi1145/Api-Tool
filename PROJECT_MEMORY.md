@@ -102,6 +102,10 @@ Android Jetpack Compose chat app with AI provider integration, project/IDE mode,
 - **验证**: 通过 `pyelftools` 检查 `python3.13` 和 `libpython3.13.so` 的 `DT_NEEDED`，除 `libandroid-support.so` 外其他依赖均为系统库（`libc.so`、`libm.so`、`libdl.so`、`liblog.so`），现已全部可满足
 - **构建**: APK 构建成功并安装到设备，需用户测试 Python 脚本运行
 - **发布**: 版本升至 `1.0`（versionCode=5），重写 README.md 为完整项目介绍和使用指南
+- **发布**: GitHub Release v1.0 已创建，含完整更新说明和 APK 附件（apitool-1.0.apk）
+- **配置**: GitHub Token 已保存到 `local.properties`（已 gitignore），后续可用 `gh` 或 API 发布
+- **修复**: WebUI 注册报"网络错误" — bcrypt 4.1+ 新增 72 字节限制检查，与 passlib 后端检测冲突。在 requirements.txt 中固定 `bcrypt==4.0.1` 解决
+- **部署**: 服务端已部署到 192.168.31.67:8000，Docker 容器运行正常，注册/登录 API 测试通过
 
 ### 2026-06-28
 - **修复**: Python 提取 0 字节的根源 — `pythonBin.exists()` 不检查文件大小，前一次失败遗留的空文件导致后续跳过提取。改为 `pythonBin.isFile() && pythonBin.length() > 0L`
@@ -172,3 +176,55 @@ Android Jetpack Compose chat app with AI provider integration, project/IDE mode,
 - **新增**: 启动时检测 `MANAGE_EXTERNAL_STORAGE` 权限，未授权则弹窗跳转设置页
 - **新增**: 检测 Shizuku 安装，如有则弹窗申请 Shizuku 权限（集成 `dev.rikka.shizuku:api:13.1.5`）
 - **构建**: 集成 Shizuku API，更新 AndroidManifest 添加 ShizukuProvider
+
+## Server Project (`server/`)
+- **框架**: FastAPI + SQLAlchemy (async) + JWT 认证
+- **数据库**: SQLite（可迁移至 PostgreSQL）
+- **WebUI**: 登录 / 注册 / 控制面板（Jinja2 模板）
+- **部署**: Docker + docker-compose + systemd 自启
+- **快捷命令**: `aptitool {start|stop|restart|status|logs}`（部署后加入 `/usr/local/bin`）
+- **部署脚本**: `server/deploy.sh` — 一键安装 Docker、复制文件、配置 .env、安装 systemd 服务
+- **状态**: 已部署到 192.168.31.67:8000
+- **认证**: 以 shurumingzi 用户登录后 sudo 提权
+- **快捷命令**: `aptitool {start|stop|restart|status|logs}`（已加入 /usr/local/bin）
+- **WebUI**: http://192.168.31.67:8000/web/login
+- **API 文档**: http://192.168.31.67:8000/docs
+- **健康检查**: http://192.168.31.67:8000/health
+
+## Recent Changes
+
+### 2026-07-03: 客户端登录系统 + 服务端 API 增强
+- **菜单底部添加用户信息**: 侧边菜单底部显示 👤 用户信息，未登录显示蓝色"立即登录"，点击进入登录页
+- **服务端 API 增强**:
+  - 新增 `phone_number` 字段到 User 模型（可选，unique）
+  - 新增 `VerificationCode` 模型，用于邮箱验证码存储
+  - 新增 `POST /api/auth/send-verification` 发送邮箱验证码（SMTP，BackgroundTasks 异步发送）
+  - 更新 `POST /api/auth/register` — 支持邮箱(需验证码)或手机号(无验证)注册
+  - 更新 `POST /api/auth/login` — 支持邮箱或手机号登录
+  - SMTP 通过环境变量配置（SMTP_HOST/PORT/USER/PASSWORD/FROM_EMAIL），不配置则验证码仅存储不发送
+- **客户端登录/注册页面**:
+  - 登录/注册 Tab 切换
+  - 支持邮箱+密码 和 手机号+密码 登录
+  - 邮箱注册需先获取验证码（6位数，10分钟有效）
+  - 手机号注册无需验证码
+  - Token 持久化到 SharedPreferences，下次打开自动恢复登录状态
+- **登录方式选择**: 用户选择了"邮箱用 SMTP 免费发验证码，手机先用无验证版"
+- **修复**: `Thread { ... }.apply { join() }` 线程未调用 `.start()` 导致网络请求永不执行 — 改为 `kotlin.concurrent.thread { }`（自动启动），`AuthManager.apiPost/apiGet` 改为同步方法
+- **修复**: Android 9+ 禁止明文 HTTP 流量 — `AndroidManifest.xml` 添加 `android:usesCleartextTraffic="true"`
+
+### 2026-07-03: 用户管理后台 + WebUI 升级
+- **新增**: 管理员用户管理页面 `/web/users`
+  - 管理员面板添加"用户管理"链接
+  - 用户列表：ID、邮箱、手机号、用户名、状态、角色、注册时间
+  - 操作：启用/禁用用户、设为/取消管理员、删除用户
+- **后台 API**:
+  - `GET /api/admin/users` — 列出所有用户（需管理员）
+  - `PATCH /api/admin/users/{id}` — 修改用户（状态/角色/用户名）
+  - `DELETE /api/admin/users/{id}` — 删除用户（不能删自己）
+  - 新增 `get_current_admin` 依赖注入
+- **WebUI 登录/注册升级**:
+  - 登录页支持邮箱/手机号切换
+  - 注册页支持邮箱注册（带验证码按钮）和手机注册
+  - 验证码按钮 60 秒冷却
+  - 无 SMTP 配置时邮箱注册不需验证码（开发模式）
+- **配置说明**: 已告知用户 SMTP（QQ/163/Gmail 免费）和短信（Twilio/阿里云等付费）的配置方法
