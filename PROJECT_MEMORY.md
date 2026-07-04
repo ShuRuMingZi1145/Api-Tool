@@ -1,99 +1,99 @@
 > **出现任何更改或信息都要记录在本文件里**
 > **所有回复使用中文**
 > **github更新日志要写详细**
-# Api Tool - Project Memory
+# Api Tool - 项目记忆
 
 > **规则：每次对项目做出更改、修复问题或发生任何相关事件，都必须在此文件中追加记录。** 此要求由用户于 2026-06-19 明确下达，必须遵守。
 >
 > **构建与部署规则：每次对项目代码做出改动后，必须执行 `.\gradlew.bat assembleDebug` 构建 APK，并通过 adb 安装到手机（`adb -s "<serial>" install -r app\build\outputs\apk\debug\app-debug.apk`）。如有多台设备，先执行 `adb devices` 查看 serial 再指定。**
 
-## Project Overview
-Android Jetpack Compose chat app with AI provider integration, project/IDE mode, syntax-highlighted code editor, Agent file operations, and first-launch environment setup wizard.
+## 项目概览
+Android Jetpack Compose 聊天应用，集成 AI 服务商、项目/IDE 模式、语法高亮代码编辑器、Agent 文件操作、首次启动环境设置向导。
 
-## Tech Stack
+## 技术栈
 - Kotlin 2.2.10, AGP 9.0.1, Compose BOM 2024.12.01
-- Material 3, single-file architecture (all code in `MainActivity.kt`)
-- Network: `HttpURLConnection` (no extra dependencies)
-- Storage: internal `filesDir` + external `/storage/emulated/0/API Tool配置文件/`
+- Material 3，单文件架构（所有代码在 `MainActivity.kt`）
+- 网络：`HttpURLConnection`（无额外依赖）
+- 存储：内部 `filesDir` + 外部 `/storage/emulated/0/API Tool配置文件/`
 
-## Version Naming
-- Format: `bata0.X` (changed from `data` prefix to `bata`)
-- Current: `1.0`
-- APK filename: `apitool-1.0.apk`
+## 版本命名
+- 格式：`bata0.X`（从 `data` 前缀改为 `bata`）
+- 当前：`1.0`
+- APK 文件名：`apitool-1.0.apk`
 
-## Architecture
+## 架构
 
-### Screens
-- `Screen.Home` - Main chat interface (also contains side menu, file browser in IDE mode)
-- `Screen.Settings` - Provider and environment config
-- `Screen.Setup` - First-launch environment wizard (shown when `providers.isEmpty()`)
+### 界面
+- `Screen.Home` - 主聊天界面（含侧菜单、IDE 模式下文件浏览器）
+- `Screen.Settings` - 服务商和环境配置
+- `Screen.Setup` - 首次启动环境向导（当 `providers.isEmpty()` 时显示）
 
-### Key Objects
-- `ApiProvider(customName, apiUrl, apiKey, modelName)` - AI service provider config
-- `ChatMessage(role, content, reasoningContent?)` - Chat messages with optional reasoning
-- `Conversation(id, title, createdAt, providerIndex, messages)` - Chat history
-- `Project(name, path, createdAt)` - Project for IDE mode
-- `EnvSelection(name, version)` - Programming language environment config
-- `LangEnvironment(name, versions, icon, category)` - Language definition
+### 核心对象
+- `ApiProvider(customName, apiUrl, apiKey, modelName)` - AI 服务商配置
+- `ChatMessage(role, content, reasoningContent?)` - 聊天消息，可含推理内容
+- `Conversation(id, title, createdAt, providerIndex, messages)` - 对话历史
+- `Project(name, path, createdAt)` - IDE 模式项目
+- `EnvSelection(name, version)` - 编程语言环境配置
+- `LangEnvironment(name, versions, icon, category)` - 语言定义
 
-### File Structure (`MainActivity.kt` ~2800 lines)
-- Data classes + `FileOps` + `ConfigStorage` + `ApiService`
-- `MainActivity` -> `MainApp` -> routing to screens
-- `MainApp` manages: providers, conversations, envSelections, projects, screen state
+### 文件结构（`MainActivity.kt` ~2800 行）
+- 数据类 + `FileOps` + `ConfigStorage` + `ApiService`
+- `MainActivity` -> `MainApp` -> 路由到各界面
+- `MainApp` 管理：providers、conversations、envSelections、projects、界面状态
 
-### ConfigStorage
-- File: `providers.json` in internal or external storage
-- JSON schema: `{ providers[], conversations[], envSelections[] }`
-- Dual-write: internal always + external if permission granted
-- Triple return type: `Triple<List<ApiProvider>, List<Conversation>, List<EnvSelection>>`
+### 配置存储（ConfigStorage）
+- 文件：`providers.json`，位于内部或外部存储
+- JSON 格式：`{ providers[], conversations[], envSelections[] }`
+- 双写：始终写内部 + 有权限时写外部
+- 返回类型：`Triple<List<ApiProvider>, List<Conversation>, List<EnvSelection>>`
 
-### Syntax Highlighting (`SyntaxHighlighter` object)
-- Regex-based, supports: Kotlin, Java, Python, JS/TS, HTML, XML, CSS
-- VS Code Dark+ color scheme:
-  - keyword=#569CD6 (blue), controlKeyword=#C586C0 (purple)
-  - string=#CE9178 (orange-brown), comment=#6A9955 (green)
-  - number=#B5CEA8 (light green), annotation=#CC6666 (red)
-  - function=#DCDCAA (yellow), type=#4EC9B0 (teal)
-  - attribute=#9CDCFE (light blue), tag=#569CD6 (blue)
-- Editor: background `#191A1C`, cursor `#D4D4D4`, text `#D4D4D4`
-- Uses `TextFieldValue(annotatedString, selection)` with explicit `TextRange` cursor tracking
+### 语法高亮（SyntaxHighlighter 对象）
+- 基于正则，支持：Kotlin、Java、Python、JS/TS、HTML、XML、CSS
+- VS Code Dark+ 配色方案：
+  - 关键字=#569CD6（蓝），控制关键字=#C586C0（紫）
+  - 字符串=#CE9178（橙棕），注释=#6A9955（绿）
+  - 数字=#B5CEA8（浅绿），注解=#CC6666（红）
+  - 函数=#DCDCAA（黄），类型=#4EC9B0（青）
+  - 属性=#9CDCFE（浅蓝），标签=#569CD6（蓝）
+- 编辑器：背景 `#191A1C`，光标 `#D4D4D4`，文字 `#D4D4D4`
+- 使用 `TextFieldValue(annotatedString, selection)` 配合显式 `TextRange` 光标跟踪
 
-### Agent System
-- Two modes: Agents (with streaming) and IDE (file operations)
-- `parseOpMarkers()` - parses `【READ/WRITE/LIST/MKDIR/DELETE:path】` from AI response
-- `sendMessage()` - initial streaming request with SSE parsing
-- `sendMessageFollowUp()` - recursive follow-up after tool execution
-- System prompt includes env config info when available
+### Agent 系统
+- 两种模式：Agents（流式对话）和 IDE（文件操作）
+- `parseOpMarkers()` - 从 AI 回复解析 `【READ/WRITE/LIST/MKDIR/DELETE:路径】`
+- `sendMessage()` - 初始流式请求，含 SSE 解析
+- `sendMessageFollowUp()` - 工具执行后的递归后续请求
+- 系统提示词在配置环境时包含环境信息
 
-### Environment Setup Wizard
-- `SetupWizard` - full-screen categorized language list (shown on first launch)
-- `EnvConfigDialog` - version selection dialog
-- `EnvManagerDialog` - settings access to manage envs
-- 24 languages across 8 categories
-- AI prompt includes `用户配置的开发环境` section when envs selected
+### 环境设置向导
+- `SetupWizard` - 全屏分类语言列表（首次启动时显示）
+- `EnvConfigDialog` - 版本选择对话框
+- `EnvManagerDialog` - 从设置页管理已选环境
+- 24 种语言，8 个分类
+- AI 提示词在选择环境后包含 `用户配置的开发环境` 段
 
-### Key Design Decisions
-- Single-file app (no multi-file refactoring)
-- Direct `TextFieldValue(AnnotatedString, selection)` for syntax highlighting
-- `envSelections` stored in same `providers.json` as third array
-- Both agent system prompts (sendMessage + sendMessageFollowUp) get env info
-- Setup wizard shown when `providers.isEmpty()` (not `envSelections.isEmpty()`)
+### 关键设计决策
+- 单文件应用（不做多文件重构）
+- 直接使用 `TextFieldValue(AnnotatedString, selection)` 实现语法高亮
+- `envSelections` 存储在同一个 `providers.json` 的第三个数组中
+- 两个 Agent 系统提示词（sendMessage + sendMessageFollowUp）都包含环境信息
+- 当 `providers.isEmpty()` 时显示设置向导（而非 `envSelections.isEmpty()`）
 
-## Build & Deploy
-- Build: `.\gradlew.bat assembleDebug`
-- APK rename: `apitool-1.2.apk`
-- Install: `adb -s "<serial>" install -r app\build\outputs\apk\debug\apitool-1.2.apk`
-- Multiple ADB devices detected; use `-s` flag
+## 构建与部署
+- 构建：`.\gradlew.bat assembleDebug`
+- APK 重命名：`apitool-1.2.apk`
+- 安装：`adb -s "<serial>" install -r app\build\outputs\apk\debug\apitool-1.2.apk`
+- 多台 ADB 设备时使用 `-s` 参数指定
 
 ## GitHub
-- Repo: `ShuRuMingZi1145/Api-Tool`
-- Releases: `data0.1`, `data0.2`, `data0.3`, `bata0.4`
-- Changelog Unicode: use `[System.IO.File]::WriteAllBytes` + `curl.exe --ssl-no-revoke`
-- Asset actions: `DELETE` then `POST` to upload
+- 仓库：`ShuRuMingZi1145/Api-Tool`
+- 发布版本：`data0.1`、`data0.2`、`data0.3`、`bata0.4`
+- 更新日志中文编码：使用 `[System.IO.File]::WriteAllBytes` + `curl.exe --ssl-no-revoke`
+- 附件操作：先 `DELETE` 再 `POST` 上传
 
-## Known Issues / TODOs
-- Deprecated icons: `Icons.Filled.Send` -> `Icons.AutoMirrored.Filled.Send`, etc.
-- `parseInlineMarkdown` doesn't handle unordered lists (- items)
+## 已知问题 / 待办
+- 废弃图标：`Icons.Filled.Send` 应改为 `Icons.AutoMirrored.Filled.Send` 等
+- `parseInlineMarkdown` 不处理无序列表（- 项目）
 
 ## Change Log
 
@@ -249,7 +249,7 @@ Android Jetpack Compose chat app with AI provider integration, project/IDE mode,
 - **新增**: 终端输入框互动 — 有运行中进程时输入内容直接发送到进程 stdin，支持猜数字等交互式脚本
 - **新增**: `currentRunProcess` 状态变量跟踪当前运行的 Python 进程，进程结束后自动清除
 - **提升**: 超时从 10s 延长至 30s，给交互式脚本足够等待时间
-- **发布**: v1.2 — GitHub Release，versionCode=7
+- **发布**: v1.2 — GitHub Release，versionCode=7，需注意 Release 正文用 `WriteAllBytes` UTF-8 写入避免中文乱码
 
 ## 2026-07-04（第二次）
 - **重构 agent 模式**: 用 function calling (tool_calls) 代替文本标记
