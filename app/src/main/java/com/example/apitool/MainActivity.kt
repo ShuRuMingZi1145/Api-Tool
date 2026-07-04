@@ -62,6 +62,7 @@ import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -105,6 +106,9 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.apitool.ui.theme.ApiToolTheme
@@ -258,6 +262,22 @@ object FileOps {
 
     fun deleteFile(filePath: String) {
         java.io.File(filePath).delete()
+    }
+
+    fun deleteProject(project: Project) {
+        val dir = java.io.File(project.path)
+        if (dir.exists()) dir.deleteRecursively()
+    }
+
+    fun renameProject(project: Project, newName: String): Project? {
+        val dir = java.io.File(project.path)
+        if (!dir.exists()) return null
+        val parent = dir.parentFile ?: return null
+        val newDir = java.io.File(parent, newName)
+        if (newDir.exists()) return null
+        return if (dir.renameTo(newDir)) {
+            Project(name = newName, path = newDir.absolutePath, createdAt = project.createdAt)
+        } else null
     }
 
     fun isTextFile(file: java.io.File): Boolean {
@@ -796,14 +816,14 @@ object ApiService {
                                         }
                                         append("\n请根据上述环境生成适配的代码。\n\n")
                                     }
-                                    append("请直接在回复中使用以下指令操作文件，不要只提供建议：\n")
-                                    append("- 【READ:相对路径】- 读取文件内容\n")
-                                    append("- 【WRITE:相对路径】后跟文件内容再以【END_WRITE】结束 - 写入文件\n")
-                                    append("- 【LIST:相对路径】- 列出目录文件\n")
-                                    append("- 【MKDIR:相对路径】- 创建目录\n")
-                                    append("- 【DELETE:相对路径】- 删除文件或空目录\n\n")
-                                    append("示例：要读取 src/Main.kt，回复【READ:src/Main.kt】即可。")
-                                    append("要写入文件，回复【WRITE:test.txt】文件内容【END_WRITE】。")
+                                    append("你可以使用系统提供的工具函数来操作文件：\n")
+                                    append("- write_file / create_file：创建或覆盖写入文件\n")
+                                    append("- read_file：读取文件内容\n")
+                                    append("- list_files：列出目录中的文件\n")
+                                    append("- create_directory：创建目录\n")
+                                    append("- delete_file：删除文件或空目录\n\n")
+                                    append("当用户要求创建或修改文件时，请直接调用 write_file 或 create_file 工具写入完整代码，不要只描述代码而不实际写入。\n")
+                                    append("工具执行结果会自动展示在对话中，你无需额外确认。\n")
                                 })
                             })
                         }
@@ -818,6 +838,10 @@ object ApiService {
                             put("content", message)
                         })
                     })
+                    if (isAgentsMode) {
+                        put("tools", toolDefinitions)
+                        put("tool_choice", "auto")
+                    }
                     put("stream", true)
                 }
 
@@ -898,73 +922,103 @@ object ApiService {
                 reader.close()
                 conn.disconnect()
 
-                // If we have valid tool calls, execute them and send follow-up
+                val responseText = content.toString()
+                var allResults = mutableListOf<String>()
+
+                // Always parse text markers from AI response (fallback)
+                val ops = parseOpMarkers(responseText)
+                allResults.addAll(ops.map { (type, path, extra) ->
+                    try {
+                        val absPath = resolvePath(projectPath!!, path).absolutePath
+                        val label = when (type) {
+                            "READ" -> "📖 读取文件"
+                            "WRITE" -> "📝 写入文件"
+                            "LIST" -> "📂 列出目录"
+                            "MKDIR" -> "📁 创建目录"
+                            "DELETE" -> "🗑️ 删除文件"
+                            else -> "❓ $type"
+                        }
+                        val content = when (type) {
+                            "READ" -> if (java.io.File(absPath).exists()) FileOps.readFile(absPath) else "（文件不存在）"
+                            "WRITE" -> {
+                                java.io.File(absPath).parentFile?.mkdirs()
+                                FileOps.writeFile(absPath, extra)
+                                "（已写入 ${extra.length} 字节）"
+                            }
+                            "LIST" -> {
+                                if (!java.io.File(absPath).exists()) "（目录不存在）"
+                                else FileOps.listFiles(absPath).let { files ->
+                                    if (files.isEmpty()) "（空目录）"
+                                    else files.joinToString("\n") { f -> "${if (f.isDirectory) "  📁 " else "  📄 "}${f.name}" }
+                                }
+                            }
+                            "MKDIR" -> { java.io.File(absPath).mkdirs(); "（已创建）" }
+                            "DELETE" -> { java.io.File(absPath).delete(); "（已删除）" }
+                            else -> "（未知指令）"
+                        }
+                        "$label $absPath\n$content"
+                    } catch (e: Exception) { "❌ 操作失败: ${e.message}" }
+                })
+
+                // Also execute tool calls if present (some models auto-generate them)
                 val validToolCalls = toolCallList.filter { it.name.isNotEmpty() }
-                if (isAgentsMode && validToolCalls.isNotEmpty()) {
-                    val toolCallMessages = mutableListOf<ChatMessage>()
-                    val toolResults = mutableListOf<ChatMessage>()
-                    validToolCalls.forEachIndexed { _, tc ->
-                        val result = executeToolCall(projectPath!!, tc.name, tc.arguments)
-                        toolCallMessages.add(ChatMessage("assistant_tool_call", JSONObject().apply {
-                            put("tool_calls", JSONArray().apply {
-                                put(JSONObject().apply {
-                                    put("id", tc.id)
-                                    put("type", "function")
-                                    put("function", JSONObject().apply {
-                                        put("name", tc.name)
-                                        put("arguments", tc.arguments)
+                val toolResultsForModel = mutableListOf<Pair<String, String>>() // (tool_call_id, result)
+                validToolCalls.forEach { tc ->
+                    val result = executeToolCall(projectPath!!, tc.name, tc.arguments)
+                    toolResultsForModel.add(Pair(tc.id, result))
+                    val label = when {
+                        tc.name in listOf("write_file", "create_file") -> "📝 写入文件"
+                        tc.name == "read_file" -> "📖 读取文件"
+                        tc.name == "list_files" -> "📂 列出目录"
+                        tc.name == "create_directory" -> "📁 创建目录"
+                        tc.name == "delete_file" -> "🗑️ 删除文件"
+                        else -> "🛠️ ${tc.name}"
+                    }
+                    val absPath = resolvePath(projectPath!!, try { JSONObject(tc.arguments).optString("path", "") } catch (_: Exception) { "" }).absolutePath
+                    val summary = if (result.length > 200) result.take(200) + "..." else result
+                    allResults.add("$label $absPath\n$summary")
+                }
+
+                if (isAgentsMode && allResults.isNotEmpty()) {
+                    val resultBlock = allResults.joinToString("\n---\n")
+                    mainHandler.post { onContent(responseText + "\n\n【执行结果】\n" + resultBlock) }
+                    if (validToolCalls.isNotEmpty()) {
+                        // Tool call path: send follow-up with tool results
+                        val toolCallMessages = mutableListOf<ChatMessage>()
+                        val toolResultMessages = mutableListOf<ChatMessage>()
+                        validToolCalls.forEachIndexed { i, tc ->
+                            toolCallMessages.add(ChatMessage("assistant_tool_call", JSONObject().apply {
+                                put("tool_calls", JSONArray().apply {
+                                    put(JSONObject().apply {
+                                        put("id", tc.id)
+                                        put("type", "function")
+                                        put("function", JSONObject().apply {
+                                            put("name", tc.name)
+                                            put("arguments", tc.arguments)
+                                        })
                                     })
                                 })
-                            })
-                        }.toString()))
-                        toolResults.add(ChatMessage("tool", JSONObject().apply {
-                            put("tool_call_id", tc.id)
-                            put("content", result)
-                        }.toString()))
-                    }
-
-                    // Send follow-up with proper tool call + tool result messages
-                    val followHistory = mutableListOf<ChatMessage>()
-                    followHistory.addAll(history)
-                    followHistory.add(ChatMessage("user", message))
-                    followHistory.addAll(toolCallMessages)
-                    followHistory.addAll(toolResults)
-                    sendMessageFollowUp(provider, followHistory, projectPath, envSelections, onReasoning, onContent, onDone, onError)
-                } else if (isAgentsMode) {
-                    val responseText = content.toString()
-                    val ops = parseOpMarkers(responseText)
-                    if (ops.isNotEmpty()) {
-                        val results = mutableListOf<String>()
-                        ops.forEach { (type, path, extra) ->
-                            val absPath = resolvePath(projectPath!!, path).absolutePath
-                            val res = try {
-                                when (type) {
-                                    "READ" -> if (java.io.File(absPath).exists()) FileOps.readFile(absPath) else "文件不存在: $absPath"
-                                    "WRITE" -> {
-                                        java.io.File(absPath).parentFile?.mkdirs()
-                                        FileOps.writeFile(absPath, extra)
-                                        "已写入: $absPath"
-                                    }
-                                    "LIST" -> {
-                                        if (!java.io.File(absPath).exists()) "目录不存在: $absPath"
-                                        else FileOps.listFiles(absPath).let { files ->
-                                            if (files.isEmpty()) "(空目录) $absPath"
-                                            else files.joinToString("\n") { f -> "${if (f.isDirectory) "[DIR] " else ""}${f.name}" }
-                                        }
-                                    }
-                                    "MKDIR" -> { java.io.File(absPath).mkdirs(); "目录已创建: $path" }
-                                    "DELETE" -> { java.io.File(absPath).delete(); "已删除: $path" }
-                                    else -> "未知指令: $type"
-                                }
-                            } catch (e: Exception) { "操作失败: ${e.message}" }
-                            results.add(res)
+                            }.toString()))
+                            val rawResult = toolResultsForModel.getOrElse(i) { Pair(tc.id, "") }.second
+                            toolResultMessages.add(ChatMessage("tool", JSONObject().apply {
+                                put("tool_call_id", tc.id)
+                                put("content", rawResult)
+                            }.toString()))
                         }
-                        val resultBlock = results.joinToString("\n---\n")
-                        mainHandler.post { onContent(responseText + "\n\n【执行结果】\n" + resultBlock) }
+                        val followHistory = mutableListOf<ChatMessage>()
+                        followHistory.addAll(history)
+                        followHistory.add(ChatMessage("user", message))
+                        followHistory.addAll(toolCallMessages)
+                        followHistory.addAll(toolResultMessages)
+                        sendMessageFollowUp(provider, followHistory, projectPath, envSelections, onReasoning, onContent, onDone, onError)
+                    } else if (ops.isNotEmpty()) {
+                        // Marker path: send follow-up with assistant text + execution results
+                        val resultBlock = allResults.joinToString("\n---\n")
                         val fh = mutableListOf<ChatMessage>()
                         fh.addAll(history)
                         fh.add(ChatMessage("user", message))
                         fh.add(ChatMessage("assistant", responseText))
+                        fh.add(ChatMessage("system", "【操作结果】\n$resultBlock"))
                         sendMessageFollowUp(provider, fh, projectPath, envSelections, onReasoning, onContent, onDone, onError)
                     } else {
                         mainHandler.post { onDone() }
@@ -1036,12 +1090,14 @@ object ApiService {
                                         }
                                         append("\n请根据上述环境生成适配的代码。\n\n")
                                     }
-                                    append("请直接在回复中使用以下指令操作文件，不要只提供建议：\n")
-                                    append("- 【READ:相对路径】- 读取文件内容\n")
-                                    append("- 【WRITE:相对路径】后跟文件内容再以【END_WRITE】结束 - 写入文件\n")
-                                    append("- 【LIST:相对路径】- 列出目录文件\n")
-                                    append("- 【MKDIR:相对路径】- 创建目录\n")
-                                    append("- 【DELETE:相对路径】- 删除文件或空目录")
+                                    append("你可以使用系统提供的工具函数来操作文件：\n")
+                                    append("- write_file / create_file：创建或覆盖写入文件\n")
+                                    append("- read_file：读取文件内容\n")
+                                    append("- list_files：列出目录中的文件\n")
+                                    append("- create_directory：创建目录\n")
+                                    append("- delete_file：删除文件或空目录\n\n")
+                                    append("当用户要求创建或修改文件时，请直接调用 write_file 或 create_file 工具写入完整代码，不要只描述代码而不实际写入。\n")
+                                    append("工具执行结果会自动展示在对话中，你无需额外确认。\n")
                                 })
                             })
                         }
@@ -1068,6 +1124,10 @@ object ApiService {
                             }
                         }
                     })
+                    if (isAgentsMode) {
+                        put("tools", toolDefinitions)
+                        put("tool_choice", "auto")
+                    }
                     put("stream", true)
                 }
 
@@ -1124,38 +1184,45 @@ object ApiService {
 
                 val responseText = content.toString()
                 if (isAgentsMode) {
+                    var allResults = mutableListOf<String>()
                     val ops = parseOpMarkers(responseText)
-                    if (ops.isNotEmpty()) {
-                        val results = mutableListOf<String>()
-                        ops.forEach { (type, path, extra) ->
+                    allResults.addAll(ops.map { (type, path, extra) ->
+                        try {
                             val absPath = resolvePath(projectPath!!, path).absolutePath
-                            val res = try {
-                                 when (type) {
-                                        "READ" -> if (java.io.File(absPath).exists()) FileOps.readFile(absPath) else "文件不存在: $absPath"
-                                        "WRITE" -> {
-                                            java.io.File(absPath).parentFile?.mkdirs()
-                                            FileOps.writeFile(absPath, extra)
-                                            "已写入: $absPath"
-                                        }
-                                        "LIST" -> {
-                                            if (!java.io.File(absPath).exists()) "目录不存在: $absPath"
-                                            else FileOps.listFiles(absPath).let { files ->
-                                                if (files.isEmpty()) "(空目录) $absPath"
-                                                else files.joinToString("\n") { f -> "${if (f.isDirectory) "[DIR] " else ""}${f.name}" }
-                                            }
-                                        }
-                                        "MKDIR" -> { java.io.File(absPath).mkdirs(); "目录已创建: $path" }
-                                        "DELETE" -> { java.io.File(absPath).delete(); "已删除: $path" }
-                                        else -> "未知指令: $type"
+                            val label = when (type) {
+                                "READ" -> "📖 读取文件"
+                                "WRITE" -> "📝 写入文件"
+                                "LIST" -> "📂 列出目录"
+                                "MKDIR" -> "📁 创建目录"
+                                "DELETE" -> "🗑️ 删除文件"
+                                else -> "❓ $type"
+                            }
+                            val content = when (type) {
+                                "READ" -> if (java.io.File(absPath).exists()) FileOps.readFile(absPath) else "（文件不存在）"
+                                "WRITE" -> {
+                                    java.io.File(absPath).parentFile?.mkdirs()
+                                    FileOps.writeFile(absPath, extra)
+                                    "（已写入 ${extra.length} 字节）"
+                                }
+                                "LIST" -> {
+                                    if (!java.io.File(absPath).exists()) "（目录不存在）"
+                                    else FileOps.listFiles(absPath).let { files ->
+                                        if (files.isEmpty()) "（空目录）"
+                                        else files.joinToString("\n") { f -> "${if (f.isDirectory) "  📁 " else "  📄 "}${f.name}" }
                                     }
-                                } catch (e: Exception) { "操作失败: ${e.message}" }
-                            results.add(res)
-                        }
-                        val resultBlock = results.joinToString("\n---\n")
+                                }
+                                "MKDIR" -> { java.io.File(absPath).mkdirs(); "（已创建）" }
+                                "DELETE" -> { java.io.File(absPath).delete(); "（已删除）" }
+                                else -> "（未知指令）"
+                            }
+                            "$label $absPath\n$content"
+                        } catch (e: Exception) { "❌ 操作失败: ${e.message}" }
+                    })
+                    val resultBlock = allResults.joinToString("\n---\n")
+                    if (allResults.isNotEmpty()) {
                         mainHandler.post { onContent(responseText + "\n\n【执行结果】\n" + resultBlock) }
-                    } else {
-                        mainHandler.post { onDone() }
                     }
+                    mainHandler.post { onDone() }
                 } else {
                     mainHandler.post { onDone() }
                 }
@@ -1339,6 +1406,9 @@ fun MainApp(appContext: Context) {
 
     when (currentScreen) {
         Screen.Home -> {
+            if (conversations.isEmpty()) {
+                val c = Conversation(); conversations.add(c); currentConvId = c.id
+            }
             val conv = conversations.find { it.id == currentConvId }
             if (conv != null) {
                 HomeScreen(
@@ -1384,8 +1454,27 @@ fun MainApp(appContext: Context) {
                     onDeleteConversation = { conv ->
                         conversations.remove(conv)
                         if (currentConvId == conv.id) {
-                            if (conversations.isNotEmpty()) currentConvId = conversations.last().id
+                            if (conversations.isNotEmpty()) {
+                                currentConvId = conversations.last().id
+                            } else {
+                                val c = Conversation()
+                                conversations.add(c)
+                                currentConvId = c.id
+                            }
                         }
+                    },
+                    onRenameProject = { p, newName ->
+                        val renamed = FileOps.renameProject(p, newName)
+                        if (renamed != null) {
+                            if (currentProject?.path == p.path) {
+                                currentProject = renamed
+                            }
+                        }
+                    },
+                    onDeleteProject = { p ->
+                        FileOps.deleteProject(p)
+                        if (currentProject?.path == p.path) currentProject = null
+                        projects = FileOps.loadProjects(appContext)
                     }
                 )
             }
@@ -1406,7 +1495,12 @@ fun MainApp(appContext: Context) {
         )
         Screen.Setup -> SetupWizard(
             envSelections = envSelections,
-            onComplete = { currentScreen = Screen.Home }
+            onComplete = {
+                if (conversations.isEmpty()) {
+                    val c = Conversation(); conversations.add(c); currentConvId = c.id
+                }
+                currentScreen = Screen.Home
+            }
         )
     }
 }
@@ -1425,7 +1519,7 @@ fun HomeScreen(
     currentProject: Project?,
     projects: List<Project>,
     onCreateProject: (String) -> Unit,
-    onSelectProject: (Project) -> Unit,
+    onSelectProject: (Project?) -> Unit,
     appContext: Context,
     onUpdateConversation: (Conversation) -> Unit,
     onNavigateToSettings: () -> Unit,
@@ -1435,7 +1529,9 @@ fun HomeScreen(
     username: String,
     onNewChat: () -> Unit,
     onSwitchConversation: (Conversation) -> Unit,
-    onDeleteConversation: (Conversation) -> Unit
+    onDeleteConversation: (Conversation) -> Unit,
+    onRenameProject: (Project, String) -> Unit,
+    onDeleteProject: (Project) -> Unit
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     var selectedIndex by remember(conversation.id) { mutableIntStateOf(conversation.providerIndex) }
@@ -1843,11 +1939,17 @@ fun HomeScreen(
                             LazyColumn(modifier = Modifier.weight(1f)) {
                                 items(projects) { p ->
                                     val fileCount = remember(p) { FileOps.listFiles(p.path).size }
+                                    var showMenu by remember { mutableStateOf(false) }
+                                    var showRenameDialog by remember { mutableStateOf(false) }
+                                    var showDeleteConfirm by remember { mutableStateOf(false) }
                                     Card(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(vertical = 4.dp)
-                                            .clickable { onSelectProject(p) },
+                                            .combinedClickable(
+                                                onClick = { onSelectProject(p) },
+                                                onLongClick = { showMenu = true }
+                                            ),
                                         colors = CardDefaults.cardColors(
                                             containerColor = if (p == currentProject)
                                                 MaterialTheme.colorScheme.primaryContainer
@@ -1860,10 +1962,10 @@ fun HomeScreen(
                                                 style = MaterialTheme.typography.bodyLarge
                                             )
                                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(top = 4.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                                             ) {
                                                 Text(
                                                     text = "$fileCount 个文件",
@@ -1877,6 +1979,59 @@ fun HomeScreen(
                                                 )
                                             }
                                         }
+                                        Box { }
+                                        DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                                            DropdownMenuItem(
+                                                text = { Text("重命名") },
+                                                onClick = { showMenu = false; showRenameDialog = true }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("删除", color = MaterialTheme.colorScheme.error) },
+                                                onClick = { showMenu = false; showDeleteConfirm = true }
+                                            )
+                                        }
+                                    }
+                                    if (showRenameDialog) {
+                                        var newName by remember { mutableStateOf(p.name) }
+                                        AlertDialog(
+                                            onDismissRequest = { showRenameDialog = false },
+                                            title = { Text("重命名项目") },
+                                            text = {
+                                                OutlinedTextField(
+                                                    value = newName, onValueChange = { newName = it },
+                                                    label = { Text("新名称") }, singleLine = true
+                                                )
+                                            },
+                                            confirmButton = {
+                                                Button(onClick = {
+                                                    if (newName.isNotBlank() && newName != p.name) {
+                                                        onRenameProject(p, newName.trim())
+                                                    }
+                                                    showRenameDialog = false
+                                                }) { Text("确定") }
+                                            },
+                                            dismissButton = {
+                                                TextButton(onClick = { showRenameDialog = false }) { Text("取消") }
+                                            }
+                                        )
+                                    }
+                                    if (showDeleteConfirm) {
+                                        AlertDialog(
+                                            onDismissRequest = { showDeleteConfirm = false },
+                                            title = { Text("删除项目") },
+                                            text = { Text("确定要删除「${p.name}」吗？此操作不可恢复。") },
+                                            confirmButton = {
+                                                Button(onClick = {
+                                                    onDeleteProject(p)
+                                                    showDeleteConfirm = false
+                                                }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) {
+                                                    Text("删除")
+                                                }
+                                            },
+                                            dismissButton = {
+                                                TextButton(onClick = { showDeleteConfirm = false }) { Text("取消") }
+                                            }
+                                        )
                                     }
                                 }
                             }
@@ -1898,13 +2053,22 @@ fun HomeScreen(
                     var showPasteDialog by remember { mutableStateOf(false) }
                     var pasteTargetPath by remember { mutableStateOf("") }
                     var showProjectList by remember { mutableStateOf(false) }
-                    var showRunOutput by remember { mutableStateOf(false) }
                     var runOutputText by remember { mutableStateOf("") }
-                    var runOutputTitle by remember { mutableStateOf("") }
                     var runLoading by remember { mutableStateOf(false) }
+                    var terminalOutput by remember { mutableStateOf("") }
+                    var terminalInput by remember { mutableStateOf("") }
+                    var showTerminal by remember { mutableStateOf(false) }
+                    var terminalHeight by remember { mutableStateOf(200f) }
+                    val terminalScrollState = rememberScrollState()
+                    var currentRunProcess by remember { mutableStateOf<java.lang.Process?>(null) }
                     var showInstallPrompt by remember { mutableStateOf(false) }
                     var installLang by remember { mutableStateOf("") }
                     var installPkgName by remember { mutableStateOf("") }
+
+                    // Auto-scroll terminal on new output
+                    LaunchedEffect(terminalOutput) {
+                        terminalScrollState.animateScrollTo(terminalScrollState.maxValue)
+                    }
 
                     // Refresh file tree on every entry into IDE mode
                     LaunchedEffect(Unit) { refreshTrigger++ }
@@ -1978,30 +2142,49 @@ fun HomeScreen(
                         else -> null
                     }
 
+                    fun appendTerminal(text: String) {
+                        terminalOutput = terminalOutput + text + "\n"
+                        showTerminal = true
+                    }
+
+                    fun executeTerminalCommand(cmd: String) {
+                        if (cmd.isBlank()) return
+                        val running = currentRunProcess
+                        if (running?.isAlive == true) {
+                            // Send input to running process instead of starting new shell
+                            try {
+                                running.outputStream.write((cmd + "\n").toByteArray())
+                                running.outputStream.flush()
+                                appendTerminal("→ $cmd")
+                            } catch (e: Exception) {
+                                appendTerminal("❌ 发送输入失败: ${e.message}")
+                            }
+                            terminalInput = ""
+                            return
+                        }
+                        appendTerminal("\$ $cmd")
+                        terminalInput = ""
+                        Thread {
+                            try {
+                                val proc = ProcessBuilder("/system/bin/sh", "-c", cmd)
+                                    .redirectErrorStream(true).start()
+                                proc.outputStream.close()
+                                val out = proc.inputStream.bufferedReader().readText()
+                                proc.waitFor()
+                                android.os.Handler(android.os.Looper.getMainLooper()).post { appendTerminal(out.ifEmpty { "(无输出, exit=${proc.exitValue()})" }) }
+                            } catch (e: Exception) {
+                                android.os.Handler(android.os.Looper.getMainLooper()).post { appendTerminal("❌ ${e.message}") }
+                            }
+                        }.start()
+                    }
+
                     fun runCurrentFile(path: String, content: String, envs: List<EnvSelection>, ctx: Context) {
                         val ext = path.substringAfterLast('.', "")
                         if (ext.isEmpty()) return
-
                         FileOps.writeFile(path, content)
-
-                        if (ext.lowercase() == "sh" || ext.lowercase() == "bash") {
-                            runLoading = true
-                            Thread {
-                                try {
-                                    val proc = ProcessBuilder("sh", path)
-                                        .redirectErrorStream(true)
-                                        .start()
-                                    val out = proc.inputStream.bufferedReader().readText()
-                                    proc.waitFor()
-                                    runOutputTitle = "Shell 运行结果 (exit=${proc.exitValue()})"
-                                    runOutputText = out.ifEmpty { "(无输出)" }
-                                } catch (e: Exception) {
-                                    runOutputTitle = "运行失败"
-                                    runOutputText = e.message ?: "未知错误"
-                                }
-                                runLoading = false
-                                showRunOutput = true
-                            }.start()
+                        val cmds = getRuntimeCmd(ext)
+                        if (cmds == null) {
+                            appendTerminal("⚠️ 不支持的文件类型: .$ext")
                             return
                         }
 
@@ -2012,17 +2195,17 @@ fun HomeScreen(
                             webView.addJavascriptInterface(object {
                                 @android.webkit.JavascriptInterface
                                 fun onResult(result: String) {
-                                    runOutputTitle = "JavaScript 运行结果"
-                                    runOutputText = result
-                                    runLoading = false
-                                    showRunOutput = true
+                                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                        appendTerminal("✅ JavaScript 运行结果:\n$result")
+                                        runLoading = false
+                                    }
                                 }
                                 @android.webkit.JavascriptInterface
                                 fun onError(error: String) {
-                                    runOutputTitle = "运行失败"
-                                    runOutputText = error
-                                    runLoading = false
-                                    showRunOutput = true
+                                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                        appendTerminal("❌ JavaScript 运行失败:\n$error")
+                                        runLoading = false
+                                    }
                                 }
                             }, "Android")
                             val wrapped = """
@@ -2036,162 +2219,142 @@ fun HomeScreen(
                                 }
                             """.trimIndent()
                             webView.evaluateJavascript("(function(){ $wrapped })()", null)
+                            showTerminal = true
                             return
                         }
 
-                        val cmds = getRuntimeCmd(ext)
-                        if (cmds == null) {
-                            runOutputTitle = "不支持"
-                            runOutputText = "不支持的文件类型: .$ext"
-                            showRunOutput = true
-                            return
-                        }
+                        val firstCmd = cmds.first()
+                        val lang = getLanguageForExt(ext)
+                        val sharedDir = java.io.File("/storage/emulated/0/apitool")
+                        sharedDir.mkdirs()
+                        val scriptFile = java.io.File(sharedDir, "run_${System.nanoTime()}.$ext")
+                        scriptFile.writeText(content)
+                        scriptFile.setReadable(true, false)
+                        scriptFile.setWritable(true, false)
 
                         runLoading = true
+                        showTerminal = true
+                        appendTerminal("\n▶ 运行 $lang: ${java.io.File(path).name}")
+
                         Thread {
                             try {
-                                val firstCmd = cmds.first()
-                                val lang = getLanguageForExt(ext)
+                                var executed = false
 
-                                // Save script to shared storage for accessibility
-                                val sharedDir = java.io.File("/storage/emulated/0/apitool")
-                                sharedDir.mkdirs()
-                                val scriptFile = java.io.File(sharedDir, "run_${System.nanoTime()}.$ext")
-                                scriptFile.writeText(content)
-                                scriptFile.setReadable(true, false)
-                                scriptFile.setWritable(true, false)
-
-                                // For Python: use bundled interpreter
+                                // Python: try embedded interpreter
                                 if (ext.lowercase() == "py") {
                                     val pythonDir = java.io.File(ctx.filesDir, "python")
                                     val pythonBin = java.io.File(pythonDir, "bin/python3.13")
-                                    val androidSupportLib = java.io.File(pythonDir, "lib/libandroid-support.so")
-                                    if (!pythonBin.isFile() || pythonBin.length() == 0L || !androidSupportLib.isFile()) {
+                                    if (!pythonBin.isFile() || pythonBin.length() == 0L) {
                                         try {
                                             if (pythonDir.exists()) pythonDir.deleteRecursively()
                                             pythonDir.mkdirs()
-                                            // Write asset to temp file, then use ZipFile (more reliable than ZipInputStream)
                                             val tmpZip = java.io.File(ctx.cacheDir, "python_extract.zip")
                                             ctx.assets.open("python/python.zip").use { src -> tmpZip.outputStream().use { dst -> src.copyTo(dst) } }
-                                            if (!tmpZip.isFile() || tmpZip.length() < 1024L) {
-                                                throw java.io.IOException("Temp zip is empty or too small: ${tmpZip.length()} bytes")
-                                            }
+                                            if (!tmpZip.isFile() || tmpZip.length() < 1024L)
+                                                throw java.io.IOException("Temp zip empty: ${tmpZip.length()} bytes")
                                             val zf = java.util.zip.ZipFile(tmpZip)
                                             val entries = zf.entries()
                                             while (entries.hasMoreElements()) {
                                                 val ze = entries.nextElement()
-                                                val file = java.io.File(pythonDir, ze.name)
-                                                if (ze.isDirectory) { file.mkdirs() }
-                                                else {
-                                                    file.parentFile?.mkdirs()
-                                                    zf.getInputStream(ze).use { src -> file.outputStream().use { dst -> src.copyTo(dst) } }
+                                                val f = java.io.File(pythonDir, ze.name)
+                                                if (ze.isDirectory) f.mkdirs()
+                                                else { f.parentFile?.mkdirs(); zf.getInputStream(ze).use { src -> f.outputStream().use { dst -> src.copyTo(dst) } } }
+                                            }
+                                            zf.close(); tmpZip.delete()
+                                            // Set executable permission on all files in bin/
+                                            fun setExecRecursive(dir: java.io.File) {
+                                                dir.listFiles()?.forEach { f ->
+                                                    if (f.isDirectory) setExecRecursive(f)
+                                                    else f.setExecutable(true, false)
                                                 }
                                             }
-                                            zf.close()
-                                            tmpZip.delete()
+                                            setExecRecursive(java.io.File(pythonDir, "bin"))
+                                            // Fallback: try chmod with timeout
                                             try {
-                                                Runtime.getRuntime().exec(arrayOf("chmod", "-R", "755", java.io.File(pythonDir, "bin").absolutePath)).waitFor()
+                                                val p = Runtime.getRuntime().exec(arrayOf("chmod", "-R", "755", java.io.File(pythonDir, "bin").absolutePath))
+                                                p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)
                                             } catch (_: Exception) {}
                                         } catch (e: Exception) {
-                                            runOutputTitle = "Python 环境准备失败"
-                                            runOutputText = "内嵌 Python 提取错误: ${e.message}"
-                                            runLoading = false
-                                            showRunOutput = true
-                                            return@Thread
+                                            android.os.Handler(android.os.Looper.getMainLooper()).post { appendTerminal("⚠️ 内嵌 Python 提取失败: ${e.message}") }
                                         }
                                     }
-
                                     if (pythonBin.isFile() && pythonBin.length() > 0L) {
-                                        fun runPython(cmd: List<String>): Boolean = try {
-                                            val proc = ProcessBuilder(cmd).apply {
-                                                environment()["LD_LIBRARY_PATH"] = "${pythonDir.absolutePath}/lib"
-                                                environment()["PYTHONHOME"] = pythonDir.absolutePath
-                                                environment()["HOME"] = sharedDir.absolutePath
-                                                redirectErrorStream(true)
-                                            }.start()
-                                            val out = proc.inputStream.bufferedReader().readText()
-                                            proc.waitFor()
-                                            runOutputTitle = "$lang 运行结果 (exit=${proc.exitValue()})"
-                                            runOutputText = out.ifEmpty { "(无输出)" }
-                                            runLoading = false
-                                            showRunOutput = true
-                                            true
-                                        } catch (_: Exception) { false }
-                                        // Try direct execution first, fallback to linker64 if /data is noexec
-                                        if (!runPython(listOf(pythonBin.absolutePath, scriptFile.absolutePath))) {
-                                            val linker = if (java.io.File("/system/bin/linker64").exists()) "/system/bin/linker64" else "/system/bin/linker"
-                                            runPython(listOf(linker, pythonBin.absolutePath, scriptFile.absolutePath))
+                                        val linker = if (java.io.File("/system/bin/linker64").exists()) "/system/bin/linker64" else "/system/bin/linker"
+                                        val envMap = mapOf(
+                                            "LD_LIBRARY_PATH" to "${pythonDir.absolutePath}/lib",
+                                            "PYTHONHOME" to pythonDir.absolutePath,
+                                            "HOME" to sharedDir.absolutePath
+                                        )
+
+                                        fun runPythonProc(cmd: List<String>) {
+                                            try {
+                                                val proc = ProcessBuilder(cmd).apply {
+                                                    envMap.forEach { (k, v) -> environment()[k] = v }
+                                                    redirectErrorStream(true)
+                                                }.start()
+                                                currentRunProcess = proc
+                                                executed = true
+                                                val reader = proc.inputStream.bufferedReader()
+                                                var line: String?
+                                                while (reader.readLine().also { line = it } != null) {
+                                                    val l = line
+                                                    android.os.Handler(android.os.Looper.getMainLooper()).post { appendTerminal(l!!) }
+                                                }
+                                                proc.waitFor()
+                                            } catch (e: Exception) {
+                                                android.os.Handler(android.os.Looper.getMainLooper()).post { appendTerminal("⚠️ 运行异常: ${e.message}") }
+                                            } finally {
+                                                android.os.Handler(android.os.Looper.getMainLooper()).post { currentRunProcess = null }
+                                            }
                                         }
-                                        return@Thread
+
+                                        // 1) Via linker (works on Android 14+)
+                                        runPythonProc(listOf(linker, pythonBin.absolutePath, scriptFile.absolutePath))
                                     }
                                 }
 
-                                // For other languages, try Termux
-                                val termuxInstalled = try {
-                                    ctx.packageManager.getPackageInfo("com.termux", 0)
-                                    true
-                                } catch (_: Exception) { false }
-
-                                var executed = false
-                                if (termuxInstalled) {
-                                    val termuxBinary = "/data/data/com.termux/files/usr/bin/$firstCmd"
-                                    try {
-                                        val proc = ProcessBuilder(termuxBinary, scriptFile.absolutePath)
-                                            .redirectErrorStream(true)
-                                            .start()
-                                        val out = proc.inputStream.bufferedReader().readText()
-                                        proc.waitFor()
-                                        runOutputTitle = "$lang 运行结果 (exit=${proc.exitValue()})"
-                                        runOutputText = out.ifEmpty { "(无输出)" }
-                                        runLoading = false
-                                        showRunOutput = true
-                                        executed = true
-                                    } catch (_: Exception) {
+                                // Termux
+                                if (!executed) {
+                                    val termuxInstalled = try { ctx.packageManager.getPackageInfo("com.termux", 0); true } catch (_: Exception) { false }
+                                    if (termuxInstalled) {
                                         try {
-                                            val proc = ProcessBuilder(
-                                                "/system/bin/sh", "-c",
-                                                "export PATH=/data/data/com.termux/files/usr/bin:/system/bin; " +
-                                                "$firstCmd '${scriptFile.absolutePath}'"
-                                            ).redirectErrorStream(true).start()
-                                            val out = proc.inputStream.bufferedReader().readText()
-                                            proc.waitFor()
-                                            runOutputTitle = "$lang 运行结果 (exit=${proc.exitValue()})"
-                                            runOutputText = out.ifEmpty { "(无输出)" }
-                                            runLoading = false
-                                            showRunOutput = true
+                                            val proc = ProcessBuilder("/data/data/com.termux/files/usr/bin/$firstCmd", scriptFile.absolutePath)
+                                                .redirectErrorStream(true).start()
+                                            val out = proc.inputStream.bufferedReader().readText(); proc.waitFor()
+                                            android.os.Handler(android.os.Looper.getMainLooper()).post { appendTerminal(out.ifEmpty { "(无输出)" }) }
                                             executed = true
-                                        } catch (_: Exception) {}
+                                        } catch (_: Exception) {
+                                            try {
+                                                val proc = ProcessBuilder("/system/bin/sh", "-c",
+                                                    "export PATH=/data/data/com.termux/files/usr/bin:/system/bin; $firstCmd '${scriptFile.absolutePath}'"
+                                                ).redirectErrorStream(true).start()
+                                                val out = proc.inputStream.bufferedReader().readText(); proc.waitFor()
+                                                android.os.Handler(android.os.Looper.getMainLooper()).post { appendTerminal(out.ifEmpty { "(无输出)" }) }
+                                                executed = true
+                                            } catch (_: Exception) {}
+                                        }
                                     }
                                 }
 
                                 if (!executed) {
                                     try {
                                         val uri = android.net.Uri.fromFile(scriptFile)
-                                        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+                                        ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
                                             setDataAndType(uri, "text/plain")
                                             setClassName("com.termux", "com.termux.app.TermuxActivity")
                                             addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        }
-                                        ctx.startActivity(intent)
-                                        runOutputTitle = "已在 Termux 中打开"
-                                        runOutputText = "文件已保存到 ${scriptFile.absolutePath}\n\n在 Termux 中执行：\n$firstCmd ${scriptFile.absolutePath}\n\n（命令已复制到剪贴板）"
-                                        try {
-                                            val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                            cm.setPrimaryClip(android.content.ClipData.newPlainText("cmd", "$firstCmd ${scriptFile.absolutePath}"))
-                                        } catch (_: Exception) {}
+                                        })
+                                        android.os.Handler(android.os.Looper.getMainLooper()).post { appendTerminal("📂 已在 Termux 中打开") }
                                     } catch (_: Exception) {
-                                        runOutputTitle = "无法运行"
-                                        runOutputText = "无法启动 Termux，请在 Termux 中手动执行：\n$firstCmd ${scriptFile.absolutePath}"
+                                        android.os.Handler(android.os.Looper.getMainLooper()).post { appendTerminal("❌ Android 14+ 禁止从应用目录执行二进制文件。请安装 Termux (F-Droid) 并执行: pkg install python") }
                                     }
-                                    runLoading = false
-                                    showRunOutput = true
                                 }
                             } catch (e: Exception) {
-                                runOutputTitle = "运行失败"
-                                runOutputText = e.message ?: "未知错误"
+                                android.os.Handler(android.os.Looper.getMainLooper()).post { appendTerminal("❌ 运行失败: ${e.message}") }
+                            } finally {
+                                android.os.Handler(android.os.Looper.getMainLooper()).post { currentRunProcess = null }
                             }
-                            runLoading = false
-                            if (!showRunOutput) showRunOutput = true
+                            android.os.Handler(android.os.Looper.getMainLooper()).post { runLoading = false }
                         }.start()
                     }
 
@@ -2310,6 +2473,9 @@ fun HomeScreen(
                                     .padding(horizontal = 4.dp)
                                     .clickable { showProjectList = true }
                             )
+                            IconButton(onClick = { onSelectProject(null) }) {
+                                Text("✕", fontSize = 12.sp)
+                            }
                             if (clipboardFile != null) {
                                 TextButton(onClick = { pasteTargetPath = ""; showPasteDialog = true }) {
                                     Text("粘贴")
@@ -2328,58 +2494,149 @@ fun HomeScreen(
                                     Text("▶")
                                 }
                             }
+                            TextButton(onClick = { showTerminal = !showTerminal }) {
+                                Text(">_")
+                            }
                             TextButton(onClick = { refreshTree() }) {
                                 Text("↻")
                             }
                         }
-                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                            Column(modifier = Modifier.fillMaxSize().padding(start = 4.dp)) {
-                                if (selectedFilePath != null) {
+                        Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                Column(modifier = Modifier.fillMaxSize().padding(start = 4.dp)) {
+                                    if (selectedFilePath != null) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = java.io.File(selectedFilePath!!).name,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        val highlightExt = selectedFilePath!!.substringAfterLast('.')
+                                        val highlightTrans = remember(highlightExt) { SyntaxHighlightTransformation(highlightExt) }
+                                        Box(
+                                            modifier = Modifier.fillMaxSize().background(Color(0xFF191A1C))
+                                        ) {
+                                            OutlinedTextField(
+                                                value = fileContent,
+                                                onValueChange = { fileContent = it },
+                                                modifier = Modifier.fillMaxSize(),
+                                                textStyle = TextStyle(
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontSize = 12.sp,
+                                                    color = Color(0xFFD4D4D4)
+                                                ),
+                                                colors = OutlinedTextFieldDefaults.colors(
+                                                    cursorColor = Color(0xFFFFFFFF),
+                                                    focusedBorderColor = Color(0xFF3C3C3C),
+                                                    unfocusedBorderColor = Color(0xFF3C3C3C),
+                                                    focusedContainerColor = Color.Transparent,
+                                                    unfocusedContainerColor = Color.Transparent,
+                                                    focusedTextColor = Color(0xFFD4D4D4),
+                                                    unfocusedTextColor = Color(0xFFD4D4D4)
+                                                ),
+                                                visualTransformation = highlightTrans
+                                            )
+                                        }
+                                    } else {
+                                        Box(
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text("选择文件进行编辑", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Terminal panel
+                            if (showTerminal) {
+                                // Draggable divider - touch drag to resize
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(8.dp)
+                                        .background(Color(0xFF333333))
+                                        .pointerInput(Unit) {
+                                            detectDragGestures { _, dragAmount ->
+                                                terminalHeight = (terminalHeight - dragAmount.y / 3f).coerceIn(80f, 800f)
+                                            }
+                                        }
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(width = 40.dp, height = 4.dp)
+                                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(2.dp))
+                                            .background(Color(0xFF777777))
+                                            .align(Alignment.Center)
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(terminalHeight.dp)
+                                        .background(Color(0xFF1E1E1E))
+                                ) {
+                                    // Terminal header
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                                            .background(Color(0xFF2D2D2D))
+                                            .padding(horizontal = 8.dp, vertical = 2.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
+                                        Text("终端", color = Color(0xFFCCCCCC), fontSize = 11.sp, modifier = Modifier.weight(1f))
+                                        TextButton(onClick = { showTerminal = false }) {
+                                            Text("✕", fontSize = 10.sp, color = Color(0xFFCCCCCC))
+                                        }
+                                    }
+                                    // Terminal output
+                                    Box(modifier = Modifier.weight(1f).fillMaxWidth().padding(4.dp)) {
                                         Text(
-                                            text = java.io.File(selectedFilePath!!).name,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            modifier = Modifier.weight(1f)
+                                            text = terminalOutput.ifEmpty { "准备就绪\n点击 ▶ 运行文件或在下方输入命令" },
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 11.sp,
+                                            color = Color(0xFFD4D4D4),
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .verticalScroll(terminalScrollState)
                                         )
                                     }
-                                    val highlightExt = selectedFilePath!!.substringAfterLast('.')
-                                    val highlightTrans = remember(highlightExt) { SyntaxHighlightTransformation(highlightExt) }
-                                    Box(
-                                        modifier = Modifier.fillMaxSize().background(Color(0xFF191A1C))
+                                    // Terminal input row
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(Color(0xFF252526))
+                                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
+                                        Text("$", color = Color(0xFF6A9955), fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                                         OutlinedTextField(
-                                            value = fileContent,
-                                            onValueChange = { fileContent = it },
-                                            modifier = Modifier.fillMaxSize(),
-                                            textStyle = TextStyle(
-                                                fontFamily = FontFamily.Monospace,
-                                                fontSize = 12.sp,
-                                                color = Color(0xFFD4D4D4)
-                                            ),
+                                            value = terminalInput,
+                                            onValueChange = { terminalInput = it },
+                                            modifier = Modifier.weight(1f).heightIn(min = 28.dp),
+                                            textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = Color(0xFFD4D4D4)),
                                             colors = OutlinedTextFieldDefaults.colors(
-                                                cursorColor = Color(0xFFFFFFFF),
-                                                focusedBorderColor = Color(0xFF3C3C3C),
-                                                unfocusedBorderColor = Color(0xFF3C3C3C),
+                                                focusedBorderColor = Color.Transparent,
+                                                unfocusedBorderColor = Color.Transparent,
                                                 focusedContainerColor = Color.Transparent,
                                                 unfocusedContainerColor = Color.Transparent,
                                                 focusedTextColor = Color(0xFFD4D4D4),
                                                 unfocusedTextColor = Color(0xFFD4D4D4)
                                             ),
-                                            visualTransformation = highlightTrans
+                                            singleLine = true,
+                                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Send),
+                                            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = { executeTerminalCommand(terminalInput) })
                                         )
-                                    }
-                                } else {
-                                    Box(
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text("选择文件进行编辑", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        TextButton(onClick = { executeTerminalCommand(terminalInput) }) {
+                                            Text("▶", fontSize = 10.sp)
+                                        }
                                     }
                                 }
                             }
@@ -2541,34 +2798,6 @@ fun HomeScreen(
                             },
                             confirmButton = {
                                 TextButton(onClick = { showProjectList = false }) { Text("取消") }
-                            }
-                        )
-                    }
-
-                    if (showRunOutput) {
-                        AlertDialog(
-                            onDismissRequest = { showRunOutput = false },
-                            title = { Text(runOutputTitle) },
-                            text = {
-                                Box(modifier = Modifier.heightIn(max = 400.dp)) {
-                                    SelectionContainer {
-                                        Text(
-                                            text = runOutputText,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            fontFamily = FontFamily.Monospace,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .verticalScroll(rememberScrollState())
-                                                .background(Color(0xFF191A1C))
-                                                .padding(12.dp)
-                                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(4.dp)),
-                                            color = Color(0xFFD4D4D4)
-                                        )
-                                    }
-                                }
-                            },
-                            confirmButton = {
-                                TextButton(onClick = { showRunOutput = false }) { Text("关闭") }
                             }
                         )
                     }

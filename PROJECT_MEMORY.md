@@ -1,5 +1,6 @@
 > **出现任何更改或信息都要记录在本文件里**
 > **所有回复使用中文**
+> **github更新日志要写详细**
 # Api Tool - Project Memory
 
 > **规则：每次对项目做出更改、修复问题或发生任何相关事件，都必须在此文件中追加记录。** 此要求由用户于 2026-06-19 明确下达，必须遵守。
@@ -80,8 +81,8 @@ Android Jetpack Compose chat app with AI provider integration, project/IDE mode,
 
 ## Build & Deploy
 - Build: `.\gradlew.bat assembleDebug`
-- APK rename: `apitool-1.0.apk`
-- Install: `adb -s "<serial>" install -r app\build\outputs\apk\debug\apitool-bata0.4.apk`
+- APK rename: `apitool-1.2.apk`
+- Install: `adb -s "<serial>" install -r app\build\outputs\apk\debug\apitool-1.2.apk`
 - Multiple ADB devices detected; use `-s` flag
 
 ## GitHub
@@ -228,3 +229,37 @@ Android Jetpack Compose chat app with AI provider integration, project/IDE mode,
   - 验证码按钮 60 秒冷却
   - 无 SMTP 配置时邮箱注册不需验证码（开发模式）
 - **配置说明**: 已告知用户 SMTP（QQ/163/Gmail 免费）和短信（Twilio/阿里云等付费）的配置方法
+
+## 2026-07-04
+- **修复 Agent 写文件无效**: AI agent 创建文件时仅在回复中描述文件内容而未实际执行 `【WRITE:路径】` 指令。强化 system prompt：
+  - 明确要求"**必须**直接使用指令操作文件，不得仅在回复中描述文件创建而不实际执行指令"
+  - 增加"创建文件时必须使用【WRITE:路径】...【END_WRITE】，不准只告诉用户文件内容而不实际写入"
+  - 两个 system prompt（`sendMessage` 和 `sendMessageFollowUp`）同步更新
+- **构建 v1.1.1**: `app-debug.apk` 已构建，需 adb 安装测试
+
+## 2026-07-04（第三次）
+- **新增**: 终端面板可拖拽分割线，支持上下拖动调整终端与编辑器比例（80dp-800dp）
+- **修复**: 终端拖拽方向反向 — `detectDragGestures` 的 `dragAmount.y` 正方向是向下，改为 `terminalHeight - dragAmount.y`（拖分割线向下 → 终端变小）
+- **修复**: 终端新增输出时跑回顶部 — 使用稳定的 `terminalScrollState`（非 `rememberScrollState()` 每次重建），`LaunchedEffect(terminalOutput)` 自动滚到底部
+- **修复**: Python 运行无输出 — 后台线程直接修改 Compose `mutableStateOf` 不触发 UI 刷新，所有 `appendTerminal` 改用 `Handler(Looper.getMainLooper()).post` 在主线程执行
+- **修复**: `readText()` 在 `waitFor()` 前调用，进程卡死时永久阻塞 — 先 `waitFor(10s)` 再读取输出
+- **修复**: `chmod` 可能因管道缓冲区满永久挂起 — 替换为 Java `setExecutable()` + `chmod` 仅 3 秒超时回退
+- **修复**: 脚本调用 `input()` 时因 stdin 无数据永久挂起 — 启动进程后保留 stdin 打开，终端输入框在有运行中进程时直接写入其 stdin
+- **重构**: Python 进程输出改为按行实时读取（`readLine()` 循环），每次读取立即刷新到终端
+- **新增**: 终端输入框互动 — 有运行中进程时输入内容直接发送到进程 stdin，支持猜数字等交互式脚本
+- **新增**: `currentRunProcess` 状态变量跟踪当前运行的 Python 进程，进程结束后自动清除
+- **提升**: 超时从 10s 延长至 30s，给交互式脚本足够等待时间
+- **发布**: v1.2 — GitHub Release，versionCode=7
+
+## 2026-07-04（第二次）
+- **重构 agent 模式**: 用 function calling (tool_calls) 代替文本标记
+  - system prompt 改为指导 AI 使用工具函数（write_file、read_file、list_files 等）
+  - 发送 `tools` 参数到 API，`tool_choice: "auto"`
+  - 同时处理 tool_calls 和文本标记，执行结果展示给用户
+  - 文字标记的执行结果通过 `system` 角色消息回传给后续对话
+- **修复运行按钮无响应**: `runCurrentFile` 中 Python 路径在两次 `runPython` 都失败后直接 `return@Thread`，未重置 `runLoading` 和 `showRunOutput`。改用 `Handler(Looper.getMainLooper()).post` 更新所有 UI 状态
+- **新增终端面板**：
+  - 代码编辑器下方增加终端区域（代码上、终端下的分屏布局）
+  - 工具栏新增 `>_` 按钮切换终端面板
+  - 终端支持输入命令并执行（通过 `/system/bin/sh -c`）
+  - 运行文件（▶ 按钮）的输出直接显示在终端中，取代旧弹窗方式
