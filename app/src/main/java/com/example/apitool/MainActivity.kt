@@ -128,6 +128,13 @@ data class ApiProvider(
     val modelName: String
 )
 
+// 登录后自动添加的服务商配置
+private val AUTO_PROVIDER = ApiProvider(
+    apiUrl = "https://opencode.ai/zen/v1/chat/completions",
+    apiKey = "sk-yHlSxMCGNaPsRVODCcHXFZH7VCzvDsUubzHrRlY89c2c3OzRKLLImjf8v0USlyxd",
+    modelName = "deepseek-v4-flash-free"
+)
+
 data class ChatMessage(
     val role: String,
     val content: String,
@@ -1266,6 +1273,11 @@ fun MainApp(appContext: Context) {
         providers.addAll(p)
         conversations.addAll(c)
         envSelections.addAll(e)
+        // 若自动服务商尚未添加，补入
+        if (providers.none { it.apiUrl == AUTO_PROVIDER.apiUrl }) {
+            providers.add(AUTO_PROVIDER)
+            ConfigStorage.save(appContext, providers.toList(), conversations.toList(), envSelections)
+        }
         if (providers.isEmpty()) {
             currentScreen = Screen.Setup
         } else {
@@ -1490,6 +1502,11 @@ fun MainApp(appContext: Context) {
             onLoginSuccess = { session ->
                 AuthManager.saveSession(appContext, session)
                 currentAuth = session
+                // 登录成功后自动添加配置的服务商
+                if (providers.none { it.apiUrl == AUTO_PROVIDER.apiUrl }) {
+                    providers.add(AUTO_PROVIDER)
+                    ConfigStorage.save(appContext, providers.toList(), conversations.toList(), envSelections)
+                }
                 currentScreen = Screen.Home
             }
         )
@@ -2052,6 +2069,11 @@ fun HomeScreen(
                     var moveTargetPath by remember { mutableStateOf("") }
                     var showPasteDialog by remember { mutableStateOf(false) }
                     var pasteTargetPath by remember { mutableStateOf("") }
+                    var showCreateFileDialog by remember { mutableStateOf(false) }
+                    var showCreateFolderDialog by remember { mutableStateOf(false) }
+                    var newFileName by remember { mutableStateOf("") }
+                    var newFolderName by remember { mutableStateOf("") }
+                    var createParentDir by remember { mutableStateOf<java.io.File?>(null) }
                     var showProjectList by remember { mutableStateOf(false) }
                     var runOutputText by remember { mutableStateOf("") }
                     var runLoading by remember { mutableStateOf(false) }
@@ -2419,6 +2441,25 @@ fun HomeScreen(
                                 onDismissRequest = { showCtxMenu = false }
                             ) {
                                 DropdownMenuItem(
+                                    text = { Text("新建文件") },
+                                    onClick = {
+                                        createParentDir = if (file.isDirectory) file else file.parentFile
+                                        newFileName = ""
+                                        showCreateFileDialog = true
+                                        showCtxMenu = false
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("新建文件夹") },
+                                    onClick = {
+                                        createParentDir = if (file.isDirectory) file else file.parentFile
+                                        newFolderName = ""
+                                        showCreateFolderDialog = true
+                                        showCtxMenu = false
+                                    }
+                                )
+                                HorizontalDivider()
+                                DropdownMenuItem(
                                     text = { Text("复制") },
                                     onClick = { clipboardFile = file; isCutAction = false; showCtxMenu = false }
                                 )
@@ -2661,13 +2702,25 @@ fun HomeScreen(
                                             .padding(end = 8.dp)
                                     ) {
                                         Row(
-                                            modifier = Modifier.fillMaxWidth().padding(8.dp),
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text("文件", style = MaterialTheme.typography.titleSmall)
-                                            TextButton(onClick = { showFileTree = false }) {
-                                                Text("✕")
+                                            Row {
+                                                TextButton(onClick = {
+                                                    createParentDir = java.io.File(currentProject.path)
+                                                    newFileName = ""
+                                                    showCreateFileDialog = true
+                                                }) { Text("📄+", fontSize = 11.sp) }
+                                                TextButton(onClick = {
+                                                    createParentDir = java.io.File(currentProject.path)
+                                                    newFolderName = ""
+                                                    showCreateFolderDialog = true
+                                                }) { Text("📁+", fontSize = 11.sp) }
+                                                TextButton(onClick = { showFileTree = false }) {
+                                                    Text("✕")
+                                                }
                                             }
                                         }
                                         key(refreshTrigger) {
@@ -2753,6 +2806,89 @@ fun HomeScreen(
                             },
                             dismissButton = {
                                 TextButton(onClick = { showPasteDialog = false }) { Text("取消") }
+                            }
+                        )
+                    }
+
+                    if (showCreateFileDialog && createParentDir != null) {
+                        AlertDialog(
+                            onDismissRequest = { showCreateFileDialog = false },
+                            title = { Text("新建文件") },
+                            text = {
+                                Column {
+                                    Text("在 ${createParentDir!!.name} 中创建：")
+                                    Spacer(Modifier.height(8.dp))
+                                    OutlinedTextField(
+                                        value = newFileName,
+                                        onValueChange = { newFileName = it },
+                                        label = { Text("文件名（含扩展名）") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(
+                                    onClick = {
+                                        val name = newFileName.trim()
+                                        if (name.isNotEmpty()) {
+                                            val f = java.io.File(createParentDir, name)
+                                            if (!f.exists()) {
+                                                f.parentFile?.mkdirs()
+                                                f.createNewFile()
+                                                selectedFilePath = f.absolutePath
+                                                fileContent = ""
+                                            } else {
+                                                android.widget.Toast.makeText(appContext, "⚠️ 文件已存在", android.widget.Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                        showCreateFileDialog = false
+                                        refreshTree()
+                                    }
+                                ) { Text("创建") }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { showCreateFileDialog = false }) { Text("取消") }
+                            }
+                        )
+                    }
+
+                    if (showCreateFolderDialog && createParentDir != null) {
+                        AlertDialog(
+                            onDismissRequest = { showCreateFolderDialog = false },
+                            title = { Text("新建文件夹") },
+                            text = {
+                                Column {
+                                    Text("在 ${createParentDir!!.name} 中创建：")
+                                    Spacer(Modifier.height(8.dp))
+                                    OutlinedTextField(
+                                        value = newFolderName,
+                                        onValueChange = { newFolderName = it },
+                                        label = { Text("文件夹名称") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(
+                                    onClick = {
+                                        val name = newFolderName.trim()
+                                        if (name.isNotEmpty()) {
+                                            val dir = java.io.File(createParentDir, name)
+                                            if (!dir.exists()) {
+                                                dir.mkdirs()
+                                            } else {
+                                                android.widget.Toast.makeText(appContext, "⚠️ 文件夹已存在", android.widget.Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                        showCreateFolderDialog = false
+                                        refreshTree()
+                                    }
+                                ) { Text("创建") }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { showCreateFolderDialog = false }) { Text("取消") }
                             }
                         )
                     }

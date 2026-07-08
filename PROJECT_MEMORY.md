@@ -263,3 +263,17 @@ Android Jetpack Compose 聊天应用，集成 AI 服务商、项目/IDE 模式�
   - 工具栏新增 `>_` 按钮切换终端面板
   - 终端支持输入命令并执行（通过 `/system/bin/sh -c`）
   - 运行文件（▶ 按钮）的输出直接显示在终端中，取代旧弹窗方式
+
+## 2026-07-04（第四次）
+- **修复自动服务商不显示**: 登录后自动添加的 `pendingAutoProvider` 用了 `var` 顶级变量，可能导致初始化时机问题。改为 `val AUTO_PROVIDER` 常量，`LaunchedEffect` 和登录成功回调直接用 `AUTO_PROVIDER` 检查 `providers.none { it.apiUrl == AUTO_PROVIDER.apiUrl }`，在服务商列表中不存在时才添加
+- **修复 Gradle 配置缓存导致增量编译无效**: 前次 build 由于配置缓存记录了"所有任务 UP-TO-DATE"，即使修改了源码也跳过编译。改用 `.\gradlew clean assembleDebug` 清除缓存重新编译后恢复正常（24s）
+- **APK**: 构建并安装到设备，待验证自动服务商是否出现
+
+## 2026-07-08: 文件树新增新建文件/文件夹功能
+- **新增**: 文件树抽屉（IDE 模式 📁 按钮）顶部添加 "📄+" 和 "📁+" 按钮，分别用于在项目根目录新建文件和文件夹
+- **新增**: 文件树任意项目长按菜单添加"新建文件"和"新建文件夹"选项，长按目录则在目录内创建，长按文件则在同目录创建
+- **新增**: `showCreateFileDialog` / `showCreateFolderDialog` / `newFileName` / `newFolderName` / `createParentDir` 状态变量
+- **新增**: 新建文件对话框输入文件名（含扩展名），新建后自动选中该文件并清空编辑器内容
+- **新增**: 新建文件夹对话框输入文件夹名，创建后刷新文件树
+- **APK**: 构建成功并安装到设备
+- **发布**: v1.3 — versionCode=8
