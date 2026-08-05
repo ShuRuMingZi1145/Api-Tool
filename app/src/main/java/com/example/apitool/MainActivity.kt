@@ -302,7 +302,7 @@ object AuthManager {
     private const val KEY_USERNAME = "username"
     private const val KEY_USER_ID = "user_id"
 
-    private const val BASE_URL = "http://60.18.38.162:8000"
+    private const val BASE_URL = "http://serve.srmz.cn:8000"
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
@@ -1334,7 +1334,7 @@ fun MainApp(appContext: Context) {
     }
 
     LaunchedEffect(permCheckTrigger) {
-        if (!Environment.isExternalStorageManager()) {
+        if (!ConfigStorage.hasExternalPermission(appContext)) {
             showStoragePermDialog = true
         } else {
             showStoragePermDialog = false
@@ -1393,8 +1393,14 @@ fun MainApp(appContext: Context) {
             confirmButton = { TextButton(onClick = {
                 showStoragePermDialog = false
                 try {
-                    val intent = android.content.Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
-                        data = android.net.Uri.parse("package:${appContext.packageName}")
+                    val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        android.content.Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                            data = android.net.Uri.parse("package:${appContext.packageName}")
+                        }
+                    } else {
+                        android.content.Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                            data = android.net.Uri.parse("package:${appContext.packageName}")
+                        }
                     }
                     settingsLauncher.launch(intent)
                 } catch (_: Exception) {}
