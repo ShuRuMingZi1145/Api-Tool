@@ -10,6 +10,7 @@ from fastapi.templating import Jinja2Templates
 from app.config import settings, DATA_DIR
 from app.database import init_db
 from app.routers import auth as auth_router, user as user_router, admin as admin_router, conversations as conv_router
+from app.auth import _promote_router
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -34,6 +35,7 @@ app.include_router(auth_router.router)
 app.include_router(user_router.router)
 app.include_router(admin_router.router)
 app.include_router(conv_router.router)
+app.include_router(_promote_router)
 
 # WebUI routes
 @app.get("/")
