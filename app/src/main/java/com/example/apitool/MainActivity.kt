@@ -13,6 +13,7 @@ import android.os.Looper
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -53,12 +54,19 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -95,6 +103,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.AnnotatedString
@@ -126,13 +135,6 @@ data class ApiProvider(
     val apiUrl: String,
     val apiKey: String,
     val modelName: String
-)
-
-// 登录后自动添加的服务商配置
-private val AUTO_PROVIDER = ApiProvider(
-    apiUrl = "https://opencode.ai/zen/v1/chat/completions",
-    apiKey = "sk-yHlSxMCGNaPsRVODCcHXFZH7VCzvDsUubzHrRlY89c2c3OzRKLLImjf8v0USlyxd",
-    modelName = "deepseek-v4-flash-free"
 )
 
 data class ChatMessage(
@@ -294,145 +296,6 @@ object FileOps {
     }
 }
 
-object AuthManager {
-    private const val PREFS_NAME = "apitool_auth"
-    private const val KEY_TOKEN = "access_token"
-    private const val KEY_REFRESH = "refresh_token"
-    private const val KEY_EMAIL = "email"
-    private const val KEY_USERNAME = "username"
-    private const val KEY_USER_ID = "user_id"
-
-    private const val BASE_URL = "http://serve.srmz.cn:8000"
-
-    private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-
-    fun loadSession(ctx: Context): AuthSession? {
-        val prefs = prefs(ctx)
-        val token = prefs.getString(KEY_TOKEN, null) ?: return null
-        return AuthSession(
-            accessToken = token,
-            refreshToken = prefs.getString(KEY_REFRESH, "") ?: "",
-            email = prefs.getString(KEY_EMAIL, "") ?: "",
-            username = prefs.getString(KEY_USERNAME, "") ?: "",
-            userId = prefs.getInt(KEY_USER_ID, 0),
-        )
-    }
-
-    fun saveSession(ctx: Context, session: AuthSession) {
-        prefs(ctx).edit().apply {
-            putString(KEY_TOKEN, session.accessToken)
-            putString(KEY_REFRESH, session.refreshToken)
-            putString(KEY_EMAIL, session.email)
-            putString(KEY_USERNAME, session.username)
-            putInt(KEY_USER_ID, session.userId)
-            apply()
-        }
-    }
-
-    fun clearSession(ctx: Context) {
-        prefs(ctx).edit().clear().apply()
-    }
-
-    fun apiPost(endpoint: String, body: String, token: String? = null): Triple<Int, String, String> {
-        try {
-            val url = java.net.URL("$BASE_URL$endpoint")
-            val conn = url.openConnection() as java.net.HttpURLConnection
-            conn.requestMethod = "POST"
-            conn.doOutput = true
-            conn.setRequestProperty("Content-Type", "application/json")
-            if (token != null) conn.setRequestProperty("Authorization", "Bearer $token")
-            conn.connectTimeout = 10000
-            conn.readTimeout = 10000
-            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-            val code = conn.responseCode
-            val response = try {
-                conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
-            } catch (_: Exception) {
-                conn.errorStream?.bufferedReader(Charsets.UTF_8)?.readText() ?: ""
-            }
-            conn.disconnect()
-            return Triple(code, response, "")
-        } catch (e: Exception) {
-            return Triple(0, "", e.message ?: "Network error")
-        }
-    }
-
-    fun apiGet(endpoint: String, token: String): Triple<Int, String, String> {
-        try {
-            val url = java.net.URL("$BASE_URL$endpoint")
-            val conn = url.openConnection() as java.net.HttpURLConnection
-            conn.requestMethod = "GET"
-            conn.setRequestProperty("Authorization", "Bearer $token")
-            conn.connectTimeout = 10000
-            conn.readTimeout = 10000
-            val code = conn.responseCode
-            if (code in 200..299) {
-                val response = conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
-                conn.disconnect()
-                return Triple(code, response, "")
-            } else {
-                conn.disconnect()
-                return Triple(code, "", "HTTP $code")
-            }
-        } catch (e: Exception) {
-            return Triple(0, "", e.message ?: "Network error")
-        }
-    }
-
-    fun syncConversationsUpload(token: String, jsonBody: String): String? {
-        return try {
-            val url = java.net.URL("$BASE_URL/api/conversations/sync")
-            val conn = url.openConnection() as java.net.HttpURLConnection
-            conn.requestMethod = "POST"
-            conn.doOutput = true
-            conn.setRequestProperty("Content-Type", "application/json")
-            conn.setRequestProperty("Authorization", "Bearer $token")
-            conn.connectTimeout = 10000
-            conn.readTimeout = 10000
-            conn.outputStream.use { it.write(jsonBody.toByteArray(Charsets.UTF_8)) }
-            val code = conn.responseCode
-            val resp = try {
-                conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
-            } catch (_: Exception) {
-                conn.errorStream?.bufferedReader(Charsets.UTF_8)?.readText() ?: ""
-            }
-            conn.disconnect()
-            if (code == 200) null else resp.take(200)
-        } catch (e: Exception) {
-            e.message
-        }
-    }
-
-    fun syncConversationsDownload(token: String): String? {
-        return try {
-            val url = java.net.URL("$BASE_URL/api/conversations")
-            val conn = url.openConnection() as java.net.HttpURLConnection
-            conn.requestMethod = "GET"
-            conn.setRequestProperty("Authorization", "Bearer $token")
-            conn.connectTimeout = 10000
-            conn.readTimeout = 10000
-            val code = conn.responseCode
-            val resp = try {
-                conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
-            } catch (_: Exception) {
-                conn.errorStream?.bufferedReader(Charsets.UTF_8)?.readText() ?: ""
-            }
-            conn.disconnect()
-            if (code == 200) resp else null
-        } catch (e: Exception) {
-            null
-        }
-    }
-}
-
-data class AuthSession(
-    val accessToken: String,
-    val refreshToken: String,
-    val email: String,
-    val username: String,
-    val userId: Int,
-)
-
 object ConfigStorage {
     private const val DIR_NAME = "API Tool配置文件"
     private const val FILE_NAME = "providers.json"
@@ -568,49 +431,6 @@ object ConfigStorage {
         return ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
     }
 }
-
-fun conversationsToSyncJson(conversations: List<Conversation>): String =
-    JSONObject().apply {
-        put("conversations", JSONArray().apply {
-            conversations.forEach { c ->
-                put(JSONObject().apply {
-                    put("id", c.id)
-                    put("title", c.title)
-                    put("createdAt", c.createdAt)
-                    put("providerIndex", c.providerIndex)
-                    put("messages", JSONArray().apply {
-                        c.messages.forEach { m ->
-                            put(JSONObject().apply {
-                                put("role", m.role)
-                                put("content", m.content)
-                                m.reasoningContent?.let { put("reasoningContent", it) }
-                            })
-                        }
-                    })
-                })
-            }
-        })
-    }.toString()
-
-fun parseConversationsFromJson(jsonText: String): List<Conversation> = try {
-    val root = JSONArray(jsonText)
-    (0 until root.length()).map { i ->
-        val obj = root.getJSONObject(i)
-        val msgs = obj.optJSONArray("messages")?.let { ma ->
-            (0 until ma.length()).map { mi ->
-                val mo = ma.getJSONObject(mi)
-                ChatMessage(mo.getString("role"), mo.getString("content"), mo.optString("reasoningContent", "").takeIf { it.isNotEmpty() })
-            }
-        } ?: emptyList()
-        Conversation(
-            id = obj.getString("id"),
-            title = obj.optString("title", "新对话"),
-            createdAt = obj.getLong("createdAt"),
-            messages = msgs,
-            providerIndex = obj.optInt("providerIndex", 0)
-        )
-    }
-} catch (_: Exception) { emptyList() }
 
 object ApiService {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -1243,7 +1063,10 @@ object ApiService {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
         setContent {
             ApiToolTheme {
                 MainApp(appContext = this)
@@ -1252,7 +1075,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-enum class Screen { Home, Settings, Setup, Login }
+enum class Screen { Home, Settings, Setup }
 
 @Composable
 fun MainApp(appContext: Context) {
@@ -1266,19 +1089,14 @@ fun MainApp(appContext: Context) {
     var currentProject by remember { mutableStateOf<Project?>(null) }
     var refreshingProject by remember { mutableStateOf(false) }
     val envSelections = remember { mutableStateListOf<EnvSelection>() }
-    var currentAuth by remember { mutableStateOf(AuthManager.loadSession(appContext)) }
+    var configLoaded by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         val (p, c, e) = ConfigStorage.load(appContext)
         providers.addAll(p)
         conversations.addAll(c)
         envSelections.addAll(e)
-        // 若自动服务商尚未添加，补入
-        if (providers.none { it.apiUrl == AUTO_PROVIDER.apiUrl }) {
-            providers.add(AUTO_PROVIDER)
-            ConfigStorage.save(appContext, providers.toList(), conversations.toList(), envSelections)
-        }
-        if (providers.isEmpty()) {
+        if (providers.isEmpty() && envSelections.isEmpty()) {
             currentScreen = Screen.Setup
         } else {
             if (conversations.isEmpty()) {
@@ -1290,36 +1108,13 @@ fun MainApp(appContext: Context) {
             }
         }
         projects = FileOps.loadProjects(appContext)
-        // Sync from server if logged in
-        val auth = AuthManager.loadSession(appContext)
-        if (auth != null) {
-            kotlin.concurrent.thread {
-                val serverJson = AuthManager.syncConversationsDownload(auth.accessToken)
-                if (serverJson != null) {
-                    val serverConvs = parseConversationsFromJson(serverJson)
-                    if (serverConvs.isNotEmpty()) {
-                        val localIds = conversations.map { it.id }.toSet()
-                        val merged = serverConvs.filter { it.id !in localIds }
-                        if (merged.isNotEmpty()) {
-                            conversations.addAll(merged)
-                            if (currentConvId.isEmpty()) currentConvId = conversations.last().id
-                            ConfigStorage.save(appContext, providers, conversations, envSelections)
-                        }
-                    }
-                }
-            }
-        }
+        configLoaded = true
     }
 
-    LaunchedEffect(providers.toList(), conversations.toList(), envSelections.toList()) {
-        if (providers.isNotEmpty() || envSelections.isNotEmpty()) {
+    // 配置/对话/环境变化后写回磁盘（登录与云同步已移除，仅本地保存）
+    LaunchedEffect(providers.toList(), conversations.toList(), envSelections.toList(), configLoaded) {
+        if (configLoaded) {
             ConfigStorage.save(appContext, providers, conversations, envSelections)
-        }
-        // Upload conversations to server if logged in
-        val auth = AuthManager.loadSession(appContext)
-        if (auth != null && conversations.isNotEmpty()) {
-            val json = conversationsToSyncJson(conversations)
-            AuthManager.syncConversationsUpload(auth.accessToken, json)
         }
     }
 
@@ -1390,7 +1185,7 @@ fun MainApp(appContext: Context) {
             onDismissRequest = {},
             title = { Text("需要文件管理权限") },
             text = { Text("运行代码需要管理所有文件的权限，请在设置中开启。") },
-            confirmButton = { TextButton(onClick = {
+            confirmButton = { TextButton(shape = MaterialTheme.shapes.small, onClick = {
                 showStoragePermDialog = false
                 try {
                     val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -1405,7 +1200,7 @@ fun MainApp(appContext: Context) {
                     settingsLauncher.launch(intent)
                 } catch (_: Exception) {}
             }) { Text("确定") } },
-            dismissButton = { TextButton(onClick = { showStoragePermDialog = false }) { Text("取消") } }
+            dismissButton = { TextButton(shape = MaterialTheme.shapes.small, onClick = { showStoragePermDialog = false }) { Text("取消") } }
         )
     }
 
@@ -1414,11 +1209,11 @@ fun MainApp(appContext: Context) {
             onDismissRequest = {},
             title = { Text("需要 Shizuku 权限") },
             text = { Text("检测到已安装 Shizuku，授予权限后可以使用更高级的功能运行代码。") },
-            confirmButton = { TextButton(onClick = {
+            confirmButton = { TextButton(shape = MaterialTheme.shapes.small, onClick = {
                 showShizukuPermDialog = false
                 try { Shizuku.requestPermission(1001) } catch (_: Exception) {}
             }) { Text("确定") } },
-            dismissButton = { TextButton(onClick = { showShizukuPermDialog = false }) { Text("取消") } }
+            dismissButton = { TextButton(shape = MaterialTheme.shapes.small, onClick = { showShizukuPermDialog = false }) { Text("取消") } }
         )
     }
 
@@ -1427,7 +1222,7 @@ fun MainApp(appContext: Context) {
             if (conversations.isEmpty()) {
                 val c = Conversation(); conversations.add(c); currentConvId = c.id
             }
-            val conv = conversations.find { it.id == currentConvId }
+            val conv = conversations.find { it.id == currentConvId } ?: conversations.firstOrNull()
             if (conv != null) {
                 HomeScreen(
                     isAgentsMode = isAgentsMode,
@@ -1454,13 +1249,6 @@ fun MainApp(appContext: Context) {
                         if (idx >= 0) conversations[idx] = updated
                     },
                     onNavigateToSettings = { currentScreen = Screen.Settings },
-                    onNavigateToLogin = { currentScreen = Screen.Login },
-                    onLogout = {
-                        AuthManager.clearSession(appContext)
-                        currentAuth = null
-                    },
-                    isLoggedIn = currentAuth != null,
-                    username = currentAuth?.username ?: "",
                     onNewChat = {
                         val c = Conversation()
                         conversations.add(c)
@@ -1502,20 +1290,6 @@ fun MainApp(appContext: Context) {
             envSelections = envSelections,
             onBack = { currentScreen = Screen.Home }
         )
-        Screen.Login -> LoginScreen(
-            appContext = appContext,
-            onBack = { currentScreen = Screen.Home },
-            onLoginSuccess = { session ->
-                AuthManager.saveSession(appContext, session)
-                currentAuth = session
-                // 登录成功后自动添加配置的服务商
-                if (providers.none { it.apiUrl == AUTO_PROVIDER.apiUrl }) {
-                    providers.add(AUTO_PROVIDER)
-                    ConfigStorage.save(appContext, providers.toList(), conversations.toList(), envSelections)
-                }
-                currentScreen = Screen.Home
-            }
-        )
         Screen.Setup -> SetupWizard(
             envSelections = envSelections,
             onComplete = {
@@ -1546,10 +1320,6 @@ fun HomeScreen(
     appContext: Context,
     onUpdateConversation: (Conversation) -> Unit,
     onNavigateToSettings: () -> Unit,
-    onNavigateToLogin: () -> Unit,
-    onLogout: () -> Unit,
-    isLoggedIn: Boolean,
-    username: String,
     onNewChat: () -> Unit,
     onSwitchConversation: (Conversation) -> Unit,
     onDeleteConversation: (Conversation) -> Unit,
@@ -1579,54 +1349,58 @@ fun HomeScreen(
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             topBar = {
-                TopAppBar(
-                    title = {
-                        Column {
-                            Text(
-                                text = conversation.title,
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1
-                            )
-                            if (isAgentsMode && selectedProvider != null) {
+                Column {
+                    TopAppBar(
+                        title = {
+                            Column {
                                 Text(
-                                    text = "🤖 ${selectedProvider!!.customName.ifEmpty { selectedProvider!!.modelName }}",
+                                    text = "API Tool",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = if (isAgentsMode) conversation.title else (currentProject?.name ?: "IDE"),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
                                 )
                             }
-                        }
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = { menuOpen = true }) {
-                            Icon(Icons.Default.Menu, contentDescription = "菜单")
-                        }
-                    },
-                    actions = {
-                        Box(
-                            modifier = Modifier
-                                .width(48.dp)
-                                .height(28.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(
-                                    if (isAgentsMode) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.outline
+                        },
+                        navigationIcon = {
+                            IconButton(onClick = { menuOpen = true }) {
+                                Icon(Icons.Default.Menu, contentDescription = "菜单")
+                            }
+                        },
+                        actions = {
+                            Box(
+                                modifier = Modifier
+                                    .width(52.dp)
+                                    .height(32.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    .border(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outlineVariant,
+                                        RoundedCornerShape(4.dp)
+                                    )
+                                    .clickable { onToggleMode(!isAgentsMode) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (isAgentsMode) "Agents" else "IDE",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (isAgentsMode) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                .clickable { onToggleMode(!isAgentsMode) },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = if (isAgentsMode) "Agents" else "IDE",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (isAgentsMode) MaterialTheme.colorScheme.onPrimary
-                                else MaterialTheme.colorScheme.onSurface
-                            )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            IconButton(onClick = onNavigateToSettings) {
+                                Icon(Icons.Default.Settings, contentDescription = "设置")
+                            }
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        IconButton(onClick = onNavigateToSettings) {
-                            Icon(Icons.Default.Settings, contentDescription = "设置")
-                        }
-                    }
-                )
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
             },
             bottomBar = {
                 Column(
@@ -1634,47 +1408,58 @@ fun HomeScreen(
                         .fillMaxWidth()
                         .background(MaterialTheme.colorScheme.surface)
                 ) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     if (isAgentsMode && selectedProvider != null) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             OutlinedTextField(
                                 value = inputText,
                                 onValueChange = { inputText = it },
                                 modifier = Modifier.weight(1f),
-                                placeholder = { Text("输入消息...") },
+                                placeholder = { Text("给 Agent 发消息…") },
                                 singleLine = true,
                                 enabled = !isLoading,
+                                shape = MaterialTheme.shapes.small,
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                    unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    disabledBorderColor = MaterialTheme.colorScheme.outlineVariant
                                 )
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .height(48.dp)
+                                    .clip(MaterialTheme.shapes.small)
                                     .background(
-                                        if (isAgentEnabled) MaterialTheme.colorScheme.primary
+                                        if (isAgentEnabled) MaterialTheme.colorScheme.primaryContainer
                                         else Color.Transparent
                                     )
                                     .border(
-                                        width = if (isAgentEnabled) 0.dp else 1.dp,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        shape = RoundedCornerShape(6.dp)
+                                        width = 1.dp,
+                                        color = if (isAgentEnabled) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.outlineVariant,
+                                        shape = MaterialTheme.shapes.small
                                     )
                                     .clickable { onToggleAgentEnabled(!isAgentEnabled) }
-                                    .padding(horizontal = 10.dp, vertical = 10.dp)
+                                    .padding(horizontal = 10.dp),
+                                contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = if (isAgentEnabled) "🤖" else "🧑",
-                                    fontSize = 16.sp
+                                    text = if (isAgentEnabled) "Agent" else "Chat",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (isAgentEnabled) MaterialTheme.colorScheme.onPrimaryContainer
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
                             IconButton(
                                 onClick = {
                                     val text = inputText.trim()
@@ -1715,11 +1500,14 @@ fun HomeScreen(
                                 },
                                 enabled = !isLoading,
                                 modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(MaterialTheme.colorScheme.primary)
+                                    .size(48.dp)
+                                    .clip(MaterialTheme.shapes.small)
+                                    .background(
+                                        if (isLoading) MaterialTheme.colorScheme.surfaceContainerHighest
+                                        else MaterialTheme.colorScheme.primary
+                                    )
                             ) {
-                                Icon(Icons.Default.Send, contentDescription = "发送", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onPrimary)
+                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "发送", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onPrimary)
                             }
                         }
                     }
@@ -1734,21 +1522,46 @@ fun HomeScreen(
                 ) {
                     if (providers.isEmpty()) {
                         Box(
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier.fillMaxSize().padding(24.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("请先在设置中添加服务商", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = "还没有配置模型",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "添加一个 OpenAI 兼容的服务商后即可开始对话",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.height(16.dp))
+                                Button(
+                                    onClick = onNavigateToSettings,
+                                    shape = MaterialTheme.shapes.small
+                                ) {
+                                    Text("去设置添加服务商")
+                                }
+                            }
                         }
                     } else if (messages.isEmpty()) {
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 20.dp, vertical = 20.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                                .padding(horizontal = 20.dp, vertical = 24.dp)
                         ) {
                             Text(
-                                text = "👋 欢迎使用",
+                                text = "新对话",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                letterSpacing = 1.5.sp
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "今天想构建什么？",
                                 style = MaterialTheme.typography.headlineLarge,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -1758,37 +1571,60 @@ fun HomeScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Spacer(modifier = Modifier.height(16.dp))
+                            Spacer(modifier = Modifier.height(24.dp))
 
                             Text(
                                 text = "选择模型",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Spacer(modifier = Modifier.height(6.dp))
+                            Spacer(modifier = Modifier.height(8.dp))
                             providers.forEachIndexed { index, provider ->
+                                val isSelected = index == selectedIndex
                                 Card(
                                     onClick = { selectedIndex = index },
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 3.dp)
+                                        .border(
+                                            width = 1.dp,
+                                            color = if (isSelected) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.outlineVariant,
+                                            shape = MaterialTheme.shapes.medium
+                                        ),
+                                    shape = MaterialTheme.shapes.medium,
                                     colors = CardDefaults.cardColors(
-                                        containerColor = if (index == selectedIndex)
+                                        containerColor = if (isSelected)
                                             MaterialTheme.colorScheme.primaryContainer
                                         else MaterialTheme.colorScheme.surfaceContainerHigh
                                     )
                                 ) {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(8.dp)
+                                                .clip(RoundedCornerShape(50))
+                                                .background(
+                                                    if (isSelected) MaterialTheme.colorScheme.primary
+                                                    else MaterialTheme.colorScheme.outline
+                                                )
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
                                         Text(
-                                            text = "🤖 ${provider.customName.ifEmpty { provider.modelName }}",
+                                            text = provider.customName.ifEmpty { provider.modelName },
                                             modifier = Modifier.weight(1f),
-                                            style = MaterialTheme.typography.bodyMedium
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                                            else MaterialTheme.colorScheme.onSurface
                                         )
                                         Text(
                                             text = provider.modelName,
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                                            else MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
@@ -1805,13 +1641,14 @@ fun HomeScreen(
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Card(
                                     modifier = Modifier.fillMaxWidth(),
+                                    shape = MaterialTheme.shapes.medium,
                                     colors = CardDefaults.cardColors(
                                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
                                     )
                                 ) {
                                     Text(
-                                        text = "📁 ${currentProject!!.name}",
-                                        modifier = Modifier.padding(12.dp),
+                                        text = currentProject!!.name,
+                                        modifier = Modifier.padding(14.dp),
                                         style = MaterialTheme.typography.bodyMedium
                                     )
                                 }
@@ -1827,28 +1664,41 @@ fun HomeScreen(
                                 Spacer(modifier = Modifier.height(8.dp))
                                 projects.take(3).forEach { p ->
                                     val fileCount = remember(p) { FileOps.listFiles(p.path).size }
+                                    val isCurrent = p == currentProject
                                     Card(
                                         onClick = { onSelectProject(p) },
-                                        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 3.dp)
+                                            .border(
+                                                width = 1.dp,
+                                                color = if (isCurrent) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.outlineVariant,
+                                                shape = MaterialTheme.shapes.medium
+                                            ),
+                                        shape = MaterialTheme.shapes.medium,
                                         colors = CardDefaults.cardColors(
-                                            containerColor = if (p == currentProject)
+                                            containerColor = if (isCurrent)
                                                 MaterialTheme.colorScheme.primaryContainer
                                             else MaterialTheme.colorScheme.surfaceContainerHigh
                                         )
                                     ) {
                                         Row(
-                                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
-                                                text = "📁 ${p.name}",
-                                                style = MaterialTheme.typography.bodyMedium
+                                                text = p.name,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = if (isCurrent) MaterialTheme.colorScheme.onPrimaryContainer
+                                                else MaterialTheme.colorScheme.onSurface
                                             )
                                             Text(
                                                 text = "$fileCount 文件",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                color = if (isCurrent) MaterialTheme.colorScheme.onPrimaryContainer
+                                                else MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
                                     }
@@ -1856,27 +1706,36 @@ fun HomeScreen(
                             }
 
                             Spacer(modifier = Modifier.height(24.dp))
-                            TextButton(onClick = onNewChat) {
+                            TextButton(shape = MaterialTheme.shapes.small, onClick = onNewChat) {
                                 Text("新对话")
                             }
                         }
+
                     } else {
                         Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                             var expanded by remember { mutableStateOf(false) }
                             Row(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(MaterialTheme.shapes.small)
                                     .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.small)
                                     .clickable { expanded = true }
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
+                                    text = "模型",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
                                     text = selectedProvider?.let { it.customName.ifEmpty { it.modelName } } ?: "选择模型",
-                                    style = MaterialTheme.typography.bodyMedium
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                                 providers.forEachIndexed { index, provider ->
@@ -1945,7 +1804,7 @@ fun HomeScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
                         Spacer(modifier = Modifier.height(16.dp))
-                        Button(
+                        Button(shape = MaterialTheme.shapes.small,
                             onClick = {
                                 if (projectName.isNotBlank()) {
                                     onCreateProject(projectName.trim())
@@ -1981,7 +1840,7 @@ fun HomeScreen(
                                     ) {
                                         Column(modifier = Modifier.padding(12.dp)) {
                                             Text(
-                                                text = "📁 ${p.name}",
+                                                text = "${p.name}",
                                                 style = MaterialTheme.typography.bodyLarge
                                             )
                                             Row(
@@ -2026,7 +1885,7 @@ fun HomeScreen(
                                                 )
                                             },
                                             confirmButton = {
-                                                Button(onClick = {
+                                                Button(shape = MaterialTheme.shapes.small, onClick = {
                                                     if (newName.isNotBlank() && newName != p.name) {
                                                         onRenameProject(p, newName.trim())
                                                     }
@@ -2034,7 +1893,7 @@ fun HomeScreen(
                                                 }) { Text("确定") }
                                             },
                                             dismissButton = {
-                                                TextButton(onClick = { showRenameDialog = false }) { Text("取消") }
+                                                TextButton(shape = MaterialTheme.shapes.small, onClick = { showRenameDialog = false }) { Text("取消") }
                                             }
                                         )
                                     }
@@ -2044,7 +1903,7 @@ fun HomeScreen(
                                             title = { Text("删除项目") },
                                             text = { Text("确定要删除「${p.name}」吗？此操作不可恢复。") },
                                             confirmButton = {
-                                                Button(onClick = {
+                                                Button(shape = MaterialTheme.shapes.small, onClick = {
                                                     onDeleteProject(p)
                                                     showDeleteConfirm = false
                                                 }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) {
@@ -2052,7 +1911,7 @@ fun HomeScreen(
                                                 }
                                             },
                                             dismissButton = {
-                                                TextButton(onClick = { showDeleteConfirm = false }) { Text("取消") }
+                                                TextButton(shape = MaterialTheme.shapes.small, onClick = { showDeleteConfirm = false }) { Text("取消") }
                                             }
                                         )
                                     }
@@ -2415,13 +2274,10 @@ fun HomeScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     if (file.isDirectory) {
-                                        Text(if (isExpanded) "▼" else "▶", fontSize = 10.sp)
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("📁", fontSize = 12.sp)
+                                        Text(if (isExpanded) "▾" else "▸", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Spacer(Modifier.width(6.dp))
                                     } else {
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("📄", fontSize = 12.sp)
-                                        Spacer(Modifier.width(4.dp))
+                                        Spacer(Modifier.width(18.dp))
                                     }
                                     Text(
                                         text = if (file.isDirectory) file.name else file.nameWithoutExtension,
@@ -2509,43 +2365,44 @@ fun HomeScreen(
                                 .padding(horizontal = 4.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            TextButton(onClick = { showFileTree = !showFileTree }) {
-                                Text("📁")
+                            IconButton(onClick = { showFileTree = !showFileTree }) {
+                                Icon(Icons.AutoMirrored.Filled.List, contentDescription = "文件树")
                             }
                             Text(
                                 text = currentProject.name,
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
                                 modifier = Modifier
                                     .weight(1f)
                                     .padding(horizontal = 4.dp)
                                     .clickable { showProjectList = true }
                             )
                             IconButton(onClick = { onSelectProject(null) }) {
-                                Text("✕", fontSize = 12.sp)
+                                Icon(Icons.Default.Close, contentDescription = "关闭项目", modifier = Modifier.size(18.dp))
                             }
                             if (clipboardFile != null) {
-                                TextButton(onClick = { pasteTargetPath = ""; showPasteDialog = true }) {
+                                TextButton(shape = MaterialTheme.shapes.small, onClick = { pasteTargetPath = ""; showPasteDialog = true }) {
                                     Text("粘贴")
                                 }
                             }
                             if (selectedFilePath != null) {
-                                TextButton(onClick = {
+                                TextButton(shape = MaterialTheme.shapes.small, onClick = {
                                     FileOps.writeFile(selectedFilePath!!, fileContent)
-                                    android.widget.Toast.makeText(appContext, "✅ 已保存", android.widget.Toast.LENGTH_SHORT).show()
+                                    android.widget.Toast.makeText(appContext, "已保存", android.widget.Toast.LENGTH_SHORT).show()
                                 }) {
                                     Text("保存")
                                 }
-                                TextButton(onClick = {
+                                IconButton(onClick = {
                                     runCurrentFile(selectedFilePath!!, fileContent, envSelections, appContext)
                                 }) {
-                                    Text("▶")
+                                    Icon(Icons.Default.PlayArrow, contentDescription = "运行", modifier = Modifier.size(22.dp))
                                 }
                             }
-                            TextButton(onClick = { showTerminal = !showTerminal }) {
+                            TextButton(shape = MaterialTheme.shapes.small, onClick = { showTerminal = !showTerminal }) {
                                 Text(">_")
                             }
-                            TextButton(onClick = { refreshTree() }) {
-                                Text("↻")
+                            IconButton(onClick = { refreshTree() }) {
+                                Icon(Icons.Default.Refresh, contentDescription = "刷新", modifier = Modifier.size(20.dp))
                             }
                         }
                         Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -2568,7 +2425,7 @@ fun HomeScreen(
                                         val highlightExt = selectedFilePath!!.substringAfterLast('.')
                                         val highlightTrans = remember(highlightExt) { SyntaxHighlightTransformation(highlightExt) }
                                         Box(
-                                            modifier = Modifier.fillMaxSize().background(Color(0xFF191A1C))
+                                            modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerLowest)
                                         ) {
                                             OutlinedTextField(
                                                 value = fileContent,
@@ -2609,7 +2466,7 @@ fun HomeScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(8.dp)
-                                        .background(Color(0xFF333333))
+                                        .background(MaterialTheme.colorScheme.outlineVariant)
                                         .pointerInput(Unit) {
                                             detectDragGestures { _, dragAmount ->
                                                 terminalHeight = (terminalHeight - dragAmount.y / 3f).coerceIn(80f, 800f)
@@ -2620,7 +2477,7 @@ fun HomeScreen(
                                         modifier = Modifier
                                             .size(width = 40.dp, height = 4.dp)
                                             .clip(androidx.compose.foundation.shape.RoundedCornerShape(2.dp))
-                                            .background(Color(0xFF777777))
+                                            .background(MaterialTheme.colorScheme.outline)
                                             .align(Alignment.Center)
                                     )
                                 }
@@ -2628,19 +2485,19 @@ fun HomeScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(terminalHeight.dp)
-                                        .background(Color(0xFF1E1E1E))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
                                 ) {
                                     // Terminal header
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .background(Color(0xFF2D2D2D))
+                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                                             .padding(horizontal = 8.dp, vertical = 2.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text("终端", color = Color(0xFFCCCCCC), fontSize = 11.sp, modifier = Modifier.weight(1f))
-                                        TextButton(onClick = { showTerminal = false }) {
-                                            Text("✕", fontSize = 10.sp, color = Color(0xFFCCCCCC))
+                                        IconButton(onClick = { showTerminal = false }, modifier = Modifier.size(32.dp)) {
+                                            Icon(Icons.Default.Close, contentDescription = "关闭终端", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                     }
                                     // Terminal output
@@ -2659,7 +2516,7 @@ fun HomeScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .background(Color(0xFF252526))
+                                            .background(MaterialTheme.colorScheme.surfaceContainer)
                                             .padding(horizontal = 4.dp, vertical = 2.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
@@ -2681,7 +2538,7 @@ fun HomeScreen(
                                             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Send),
                                             keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = { executeTerminalCommand(terminalInput) })
                                         )
-                                        TextButton(onClick = { executeTerminalCommand(terminalInput) }) {
+                                        TextButton(shape = MaterialTheme.shapes.small, onClick = { executeTerminalCommand(terminalInput) }) {
                                             Text("▶", fontSize = 10.sp)
                                         }
                                     }
@@ -2714,18 +2571,22 @@ fun HomeScreen(
                                         ) {
                                             Text("文件", style = MaterialTheme.typography.titleSmall)
                                             Row {
-                                                TextButton(onClick = {
+                                                IconButton(onClick = {
                                                     createParentDir = java.io.File(currentProject.path)
                                                     newFileName = ""
                                                     showCreateFileDialog = true
-                                                }) { Text("📄+", fontSize = 11.sp) }
-                                                TextButton(onClick = {
+                                                }) {
+                                                    Icon(Icons.Default.Add, contentDescription = "新建文件", modifier = Modifier.size(18.dp))
+                                                }
+                                                IconButton(onClick = {
                                                     createParentDir = java.io.File(currentProject.path)
                                                     newFolderName = ""
                                                     showCreateFolderDialog = true
-                                                }) { Text("📁+", fontSize = 11.sp) }
-                                                TextButton(onClick = { showFileTree = false }) {
-                                                    Text("✕")
+                                                }) {
+                                                    Icon(Icons.Default.Add, contentDescription = "新建文件夹", modifier = Modifier.size(18.dp))
+                                                }
+                                                IconButton(onClick = { showFileTree = false }) {
+                                                    Icon(Icons.Default.Close, contentDescription = "关闭文件树", modifier = Modifier.size(18.dp))
                                                 }
                                             }
                                         }
@@ -2747,13 +2608,13 @@ fun HomeScreen(
                             title = { Text("确认删除") },
                             text = { Text("确定要删除 ${deleteTargetFile!!.name} 吗？") },
                             confirmButton = {
-                                TextButton(onClick = {
+                                TextButton(shape = MaterialTheme.shapes.small, onClick = {
                                     performDelete(deleteTargetFile!!)
                                     showDeleteConfirm = false; deleteTargetFile = null
                                 }) { Text("删除") }
                             },
                             dismissButton = {
-                                TextButton(onClick = { showDeleteConfirm = false; deleteTargetFile = null }) { Text("取消") }
+                                TextButton(shape = MaterialTheme.shapes.small, onClick = { showDeleteConfirm = false; deleteTargetFile = null }) { Text("取消") }
                             }
                         )
                     }
@@ -2776,13 +2637,13 @@ fun HomeScreen(
                                 }
                             },
                             confirmButton = {
-                                TextButton(onClick = {
+                                TextButton(shape = MaterialTheme.shapes.small, onClick = {
                                     performMove(moveSourceFile!!, moveTargetPath)
                                     showMoveDialog = false; moveSourceFile = null
                                 }) { Text("移动") }
                             },
                             dismissButton = {
-                                TextButton(onClick = { showMoveDialog = false; moveSourceFile = null }) { Text("取消") }
+                                TextButton(shape = MaterialTheme.shapes.small, onClick = { showMoveDialog = false; moveSourceFile = null }) { Text("取消") }
                             }
                         )
                     }
@@ -2805,13 +2666,13 @@ fun HomeScreen(
                                 }
                             },
                             confirmButton = {
-                                TextButton(onClick = {
+                                TextButton(shape = MaterialTheme.shapes.small, onClick = {
                                     performPaste(pasteTargetPath)
                                     showPasteDialog = false
                                 }) { Text("粘贴") }
                             },
                             dismissButton = {
-                                TextButton(onClick = { showPasteDialog = false }) { Text("取消") }
+                                TextButton(shape = MaterialTheme.shapes.small, onClick = { showPasteDialog = false }) { Text("取消") }
                             }
                         )
                     }
@@ -2834,7 +2695,7 @@ fun HomeScreen(
                                 }
                             },
                             confirmButton = {
-                                TextButton(
+                                TextButton(shape = MaterialTheme.shapes.small,
                                     onClick = {
                                         val name = newFileName.trim()
                                         if (name.isNotEmpty()) {
@@ -2854,7 +2715,7 @@ fun HomeScreen(
                                 ) { Text("创建") }
                             },
                             dismissButton = {
-                                TextButton(onClick = { showCreateFileDialog = false }) { Text("取消") }
+                                TextButton(shape = MaterialTheme.shapes.small, onClick = { showCreateFileDialog = false }) { Text("取消") }
                             }
                         )
                     }
@@ -2877,7 +2738,7 @@ fun HomeScreen(
                                 }
                             },
                             confirmButton = {
-                                TextButton(
+                                TextButton(shape = MaterialTheme.shapes.small,
                                     onClick = {
                                         val name = newFolderName.trim()
                                         if (name.isNotEmpty()) {
@@ -2894,7 +2755,7 @@ fun HomeScreen(
                                 ) { Text("创建") }
                             },
                             dismissButton = {
-                                TextButton(onClick = { showCreateFolderDialog = false }) { Text("取消") }
+                                TextButton(shape = MaterialTheme.shapes.small, onClick = { showCreateFolderDialog = false }) { Text("取消") }
                             }
                         )
                     }
@@ -2924,7 +2785,7 @@ fun HomeScreen(
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Text(
-                                                    text = "📁 ${p.name}",
+                                                    text = "${p.name}",
                                                     modifier = Modifier.weight(1f),
                                                     style = MaterialTheme.typography.bodyMedium
                                                 )
@@ -2939,7 +2800,7 @@ fun HomeScreen(
                                 }
                             },
                             confirmButton = {
-                                TextButton(onClick = { showProjectList = false }) { Text("取消") }
+                                TextButton(shape = MaterialTheme.shapes.small, onClick = { showProjectList = false }) { Text("取消") }
                             }
                         )
                     }
@@ -2962,7 +2823,7 @@ fun HomeScreen(
                                 }
                             },
                             confirmButton = {
-                                TextButton(onClick = {
+                                TextButton(shape = MaterialTheme.shapes.small, onClick = {
                                     showInstallPrompt = false
                                     try {
                                         val intent = android.content.Intent(android.content.Intent.ACTION_VIEW)
@@ -2972,7 +2833,7 @@ fun HomeScreen(
                                 }) { Text("去下载 Termux") }
                             },
                             dismissButton = {
-                                TextButton(onClick = { showInstallPrompt = false }) { Text("稍后") }
+                                TextButton(shape = MaterialTheme.shapes.small, onClick = { showInstallPrompt = false }) { Text("稍后") }
                             }
                         )
                     }
@@ -2999,7 +2860,7 @@ fun HomeScreen(
                     modifier = Modifier
                         .fillMaxHeight()
                         .fillMaxWidth(0.65f)
-                        .clip(RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp))
+                        .clip(RoundedCornerShape(topEnd = 8.dp, bottomEnd = 8.dp))
                         .background(MaterialTheme.colorScheme.surface)
                         .padding(16.dp)
                 ) {
@@ -3017,8 +2878,10 @@ fun HomeScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Spacer(modifier = Modifier.height(24.dp))
-                            TextButton(onClick = { onNewChat(); menuOpen = false }) {
-                                Text("新对话", style = MaterialTheme.typography.bodyLarge)
+                            TextButton(shape = MaterialTheme.shapes.small, onClick = { onNewChat(); menuOpen = false }) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("新对话", style = MaterialTheme.typography.titleSmall)
                             }
                             Spacer(modifier = Modifier.height(12.dp))
 
@@ -3028,10 +2891,14 @@ fun HomeScreen(
                                 onValueChange = { searchQuery = it },
                                 modifier = Modifier.fillMaxWidth(),
                                 placeholder = { Text("搜索对话...") },
+                                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                 singleLine = true,
+                                shape = MaterialTheme.shapes.small,
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                    unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh
                                 )
                             )
                             Spacer(modifier = Modifier.height(8.dp))
@@ -3051,7 +2918,7 @@ fun HomeScreen(
                                     }
                                 grouped.forEach { (providerName, convs) ->
                                     Text(
-                                        text = "🤖 $providerName",
+                                        text = providerName,
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
@@ -3109,68 +2976,6 @@ fun HomeScreen(
                             }
                         }
 
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                        var showAccountMenu by remember { mutableStateOf(false) }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { if (!isLoggedIn) onNavigateToLogin() }
-                                .padding(start = 20.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "👤",
-                                style = MaterialTheme.typography.bodyLarge,
-                                modifier = Modifier.padding(end = 8.dp)
-                            )
-                            Text(
-                                text = if (isLoggedIn) username else "立即登录",
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.weight(1f),
-                                color = if (isLoggedIn) MaterialTheme.colorScheme.onSurface
-                                        else MaterialTheme.colorScheme.primary
-                            )
-                            if (isLoggedIn) {
-                                IconButton(onClick = { showAccountMenu = true }) {
-                                    Icon(Icons.Default.Settings, contentDescription = "账户设置", modifier = Modifier.size(20.dp))
-                                }
-                            }
-                        }
-                        if (showAccountMenu) {
-                            AlertDialog(
-                                onDismissRequest = { showAccountMenu = false },
-                                title = { Text("账户") },
-                                text = {
-                                    Column {
-                                        TextButton(
-                                            onClick = {
-                                                showAccountMenu = false
-                                                onLogout()
-                                            },
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Text("退出登录", color = MaterialTheme.colorScheme.error)
-                                        }
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        TextButton(
-                                            onClick = {
-                                                showAccountMenu = false
-                                                onLogout()
-                                                onNavigateToLogin()
-                                            },
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Text("添加新账号")
-                                        }
-                                    }
-                                },
-                                confirmButton = {
-                                    TextButton(onClick = { showAccountMenu = false }) {
-                                        Text("取消")
-                                    }
-                                }
-                            )
-                        }
                     }
                 }
             }
@@ -3182,7 +2987,7 @@ fun HomeScreen(
                 title = { Text("删除对话") },
                 text = { Text("确定要删除「${conv.title}」吗？") },
                 confirmButton = {
-                    Button(onClick = {
+                    Button(shape = MaterialTheme.shapes.small, onClick = {
                         onDeleteConversation(conv)
                         deleteConfirmConv = null
                     }) {
@@ -3190,7 +2995,7 @@ fun HomeScreen(
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { deleteConfirmConv = null }) {
+                    TextButton(shape = MaterialTheme.shapes.small, onClick = { deleteConfirmConv = null }) {
                         Text("取消")
                     }
                 }
@@ -3333,10 +3138,10 @@ private fun MarkdownContent(text: String, modifier: Modifier = Modifier) {
 @Composable
 fun ChatBubble(message: ChatMessage, isThinking: Boolean = false) {
     val isUser = message.role == "user"
-    val bg = if (isUser) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
+    val bg = if (isUser) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surfaceContainerHigh
     val align = if (isUser) Arrangement.End else Arrangement.Start
-    val shape = if (isUser) RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp)
-        else RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp)
+    val shape = if (isUser) RoundedCornerShape(10.dp, 10.dp, 2.dp, 10.dp)
+        else RoundedCornerShape(10.dp, 10.dp, 10.dp, 2.dp)
     val context = androidx.compose.ui.platform.LocalContext.current
     var showCopyToast by remember { mutableStateOf(false) }
 
@@ -3363,7 +3168,7 @@ fun ChatBubble(message: ChatMessage, isThinking: Boolean = false) {
             }
 
             Card(
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                 modifier = Modifier
                     .fillMaxWidth(0.8f)
@@ -3387,7 +3192,7 @@ fun ChatBubble(message: ChatMessage, isThinking: Boolean = false) {
                         Spacer(modifier = Modifier.width(4.dp))
                         if (!isThinking) {
                             Icon(
-                                imageVector = if (reasoningExpanded) Icons.Default.ArrowDropDown else Icons.Default.ArrowBack,
+                                imageVector = if (reasoningExpanded) Icons.Default.ArrowDropDown else Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
@@ -3415,9 +3220,10 @@ fun ChatBubble(message: ChatMessage, isThinking: Boolean = false) {
 
         Card(
             shape = shape,
-            colors = CardDefaults.cardColors(containerColor = bg),
+            colors = CardDefaults.cardColors(containerColor = bg, contentColor = MaterialTheme.colorScheme.onSurface),
             modifier = Modifier
-                .fillMaxWidth(0.8f)
+                .fillMaxWidth(if (isUser) 0.85f else 1f)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
                 .clickable {
                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     clipboard.setPrimaryClip(ClipData.newPlainText("message", message.content))
@@ -3438,10 +3244,32 @@ fun ChatBubble(message: ChatMessage, isThinking: Boolean = false) {
                     )
                 }
             } else {
-                MarkdownContent(
-                    text = message.content,
-                    modifier = Modifier.padding(12.dp)
-                )
+                Column(modifier = Modifier.padding(12.dp)) {
+                    if (!isUser) {
+                        Row(
+                            modifier = Modifier.padding(bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(Color(0xFF479EF5), Color(0xFF8AB4D8))
+                                        )
+                                    )
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "API Agent",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    MarkdownContent(text = message.content)
+                }
             }
         }
     }
@@ -3458,14 +3286,17 @@ fun SettingsScreen(providers: MutableList<ApiProvider>, envSelections: MutableLi
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("设置") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "返回")
+            Column {
+                TopAppBar(
+                    title = { Text("设置") },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                        }
                     }
-                }
-            )
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
         }
     ) { innerPadding ->
         Column(
@@ -3474,17 +3305,31 @@ fun SettingsScreen(providers: MutableList<ApiProvider>, envSelections: MutableLi
                 .fillMaxSize()
                 .padding(16.dp)
         ) {
-            Button(onClick = { showDialog = true }) {
+            Button(
+                onClick = { showDialog = true },
+                modifier = Modifier.fillMaxWidth().height(44.dp),
+                shape = MaterialTheme.shapes.small
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
                 Text("添加服务商")
             }
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            Button(onClick = { showEnvManager = true }) {
+            Button(
+                onClick = { showEnvManager = true },
+                modifier = Modifier.fillMaxWidth().height(44.dp),
+                shape = MaterialTheme.shapes.small,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurface
+                )
+            ) {
                 Text("配置开发环境 (${envSelections.size})")
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(20.dp))
 
             if (providers.isEmpty()) {
                 Text(
@@ -3534,23 +3379,28 @@ fun ProviderItem(provider: ApiProvider, onDelete: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 8.dp),
+            .padding(vertical = 4.dp)
+            .clip(MaterialTheme.shapes.medium)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.medium)
+            .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-    Column(modifier = Modifier.weight(1f)) {
-        Text(
-            text = provider.customName.ifEmpty { provider.modelName },
-            style = MaterialTheme.typography.bodyLarge
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = provider.customName.ifEmpty { provider.modelName },
+                style = MaterialTheme.typography.titleSmall
+            )
             Text(
                 text = provider.apiUrl,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
             )
         }
         IconButton(onClick = onDelete) {
-            Icon(Icons.Default.Delete, contentDescription = "删除")
+            Icon(Icons.Default.Delete, contentDescription = "删除", modifier = Modifier.size(18.dp))
         }
     }
 }
@@ -3605,7 +3455,7 @@ fun AddProviderDialog(onDismiss: () -> Unit, onConfirm: (ApiProvider) -> Unit) {
             }
         },
         confirmButton = {
-            Button(
+            Button(shape = MaterialTheme.shapes.small,
                 onClick = {
                     if (apiUrl.isNotBlank() && apiKey.isNotBlank() && modelName.isNotBlank()) {
                         onConfirm(ApiProvider(customName = customName, apiUrl = apiUrl, apiKey = apiKey, modelName = modelName))
@@ -3616,7 +3466,7 @@ fun AddProviderDialog(onDismiss: () -> Unit, onConfirm: (ApiProvider) -> Unit) {
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(shape = MaterialTheme.shapes.small, onClick = onDismiss) {
                 Text("取消")
             }
         }
@@ -3710,10 +3560,10 @@ fun SetupWizard(envSelections: MutableList<EnvSelection>, onComplete: () -> Unit
                 .padding(bottom = 16.dp),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            TextButton(onClick = onComplete) {
+            TextButton(shape = MaterialTheme.shapes.small, onClick = onComplete) {
                 Text("跳过")
             }
-            Button(
+            Button(shape = MaterialTheme.shapes.small,
                 onClick = onComplete,
                 enabled = envSelections.isNotEmpty()
             ) {
@@ -3741,286 +3591,6 @@ fun SetupWizard(envSelections: MutableList<EnvSelection>, onComplete: () -> Unit
                 editingEnv = null
             }
         )
-    }
-}
-
-private fun getSimPhoneNumber(context: Context): String {
-    return try {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val subManager = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as android.telephony.SubscriptionManager
-            subManager.activeSubscriptionInfoList?.forEach { sub ->
-                val num = sub.number
-                if (!num.isNullOrBlank() && num.length >= 7) return num
-            }
-        }
-        val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as android.telephony.TelephonyManager
-        val num = tm.line1Number
-        if (!num.isNullOrBlank() && num.length >= 7) return num else ""
-    } catch (_: Exception) { "" }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun LoginScreen(
-    appContext: Context,
-    onBack: () -> Unit,
-    onLoginSuccess: (AuthSession) -> Unit,
-) {
-    var tabIndex by remember { mutableIntStateOf(0) }
-    val tabs = listOf("登录", "注册")
-    var isEmailMode by remember { mutableStateOf(true) }
-    var emailOrPhone by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var username by remember { mutableStateOf("") }
-    var verificationCode by remember { mutableStateOf("") }
-    var codeSent by remember { mutableStateOf(false) }
-    var loading by remember { mutableStateOf(false) }
-    var errorMsg by remember { mutableStateOf("") }
-    var sendCodeLoading by remember { mutableStateOf(false) }
-    var simPhoneNumber by remember { mutableStateOf("") }
-    var simVerified by remember { mutableStateOf(false) }
-
-    val simPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { granted ->
-        if (granted.values.any { it }) {
-            simPhoneNumber = getSimPhoneNumber(appContext)
-            simVerified = simPhoneNumber.isNotBlank()
-            if (simVerified && tabIndex == 1 && !isEmailMode) {
-                emailOrPhone = simPhoneNumber
-            }
-        }
-    }
-
-    LaunchedEffect(tabIndex, isEmailMode, simVerified) {
-        if (!isEmailMode && !simVerified) {
-            val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
-                Manifest.permission.READ_PHONE_NUMBERS else Manifest.permission.READ_PHONE_STATE
-            if (ContextCompat.checkSelfPermission(appContext, perm) == PackageManager.PERMISSION_GRANTED) {
-                simPhoneNumber = getSimPhoneNumber(appContext)
-                simVerified = simPhoneNumber.isNotBlank()
-                if (simVerified) emailOrPhone = simPhoneNumber
-            } else {
-                simPermissionLauncher.launch(arrayOf(perm))
-            }
-        }
-    }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(tabs[tabIndex]) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "返回")
-                    }
-                }
-            )
-        }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .padding(innerPadding)
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(24.dp)
-        ) {
-            TabRow(selectedTabIndex = tabIndex) {
-                tabs.forEachIndexed { i, title ->
-                    Tab(selected = tabIndex == i, onClick = { tabIndex = i; errorMsg = ""; codeSent = false },
-                        text = { Text(title) })
-                }
-            }
-            Spacer(modifier = Modifier.height(24.dp))
-
-            Row(modifier = Modifier.fillMaxWidth()) {
-                Text("使用", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(end = 8.dp))
-                TextButton(onClick = { isEmailMode = !isEmailMode; errorMsg = "" }) {
-                    Text(if (isEmailMode) "邮箱" else "手机号")
-                }
-                Text(if (isEmailMode) "登录/注册" else "登录/注册", style = MaterialTheme.typography.bodyMedium)
-            }
-            Spacer(modifier = Modifier.height(16.dp))
-
-            if (isEmailMode) {
-                OutlinedTextField(
-                    value = emailOrPhone, onValueChange = { emailOrPhone = it; errorMsg = "" },
-                    label = { Text("邮箱") }, modifier = Modifier.fillMaxWidth(),
-                    singleLine = true, placeholder = { Text("example@mail.com") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email)
-                )
-            } else {
-                OutlinedTextField(
-                    value = emailOrPhone, onValueChange = {
-                        emailOrPhone = it; errorMsg = ""
-                        if (simVerified && it != simPhoneNumber) {
-                            simVerified = false
-                        }
-                    },
-                    label = { Text("手机号") }, modifier = Modifier.fillMaxWidth(),
-                    singleLine = true, placeholder = { Text("+8613800138000") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone)
-                )
-            }
-            Spacer(modifier = Modifier.height(12.dp))
-
-            if (tabIndex == 1) {
-                // Register: username field
-                OutlinedTextField(
-                    value = username, onValueChange = { username = it; errorMsg = "" },
-                    label = { Text("用户名") }, modifier = Modifier.fillMaxWidth(),
-                    singleLine = true, placeholder = { Text("字母数字下划线") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii)
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-            }
-
-            OutlinedTextField(
-                value = password, onValueChange = { password = it; errorMsg = "" },
-                label = { Text("密码") }, modifier = Modifier.fillMaxWidth(),
-                singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                placeholder = { Text("至少 6 位") },
-                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password)
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-
-            if (!isEmailMode && simVerified) {
-                val msg = if (tabIndex == 0) "本机号码 - 无需密码" else "本机号码已验证"
-                Text(msg, color = Color(0xFF4CAF50), style = MaterialTheme.typography.bodySmall)
-                Spacer(modifier = Modifier.height(8.dp))
-            }
-
-            if (tabIndex == 1 && (isEmailMode || !simVerified)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = verificationCode, onValueChange = { verificationCode = it; errorMsg = "" },
-                        label = { Text("验证码") }, modifier = Modifier.weight(1f),
-                        singleLine = true, placeholder = { Text("6位数字") },
-                        enabled = codeSent,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Button(
-                        onClick = {
-                            sendCodeLoading = true; errorMsg = ""
-                            kotlin.concurrent.thread {
-                                val endpoint = if (isEmailMode) "/api/auth/send-verification" else "/api/auth/send-phone-verification"
-                                val key = if (isEmailMode) "email" else "phone_number"
-                                val (code, resp, err) = AuthManager.apiPost(endpoint,
-                                    """{"$key":"$emailOrPhone"}""")
-                                sendCodeLoading = false
-                                if (code == 200) {
-                                    codeSent = true
-                                } else {
-                                    errorMsg = try {
-                                        JSONObject(resp).optString("detail", err.ifEmpty { "发送失败" })
-                                    } catch (_: Exception) { err.ifEmpty { "发送失败" } }
-                                }
-                            }
-                        },
-                        enabled = emailOrPhone.isNotBlank() && !sendCodeLoading,
-                        modifier = Modifier.height(56.dp)
-                    ) {
-                        Text(if (sendCodeLoading) "..." else "发送验证码")
-                    }
-                }
-                Spacer(modifier = Modifier.height(12.dp))
-            }
-
-            if (errorMsg.isNotEmpty()) {
-                Text(errorMsg, color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall)
-                Spacer(modifier = Modifier.height(8.dp))
-            }
-
-            Button(
-                onClick = {
-                    loading = true; errorMsg = ""
-                    kotlin.concurrent.thread {
-                        try {
-                            val endpoint: String
-                            val body: String
-                            if (tabIndex == 0) {
-                                endpoint = "/api/auth/login"
-                                val key = if (isEmailMode) "email" else "phone_number"
-                                val pwd = if (simVerified) "" else password
-                                body = """{"$key":"$emailOrPhone","password":"$pwd","sim_verified":$simVerified}"""
-                            } else {
-                                endpoint = "/api/auth/register"
-                                val parts = mutableListOf<String>()
-                                val key = if (isEmailMode) "email" else "phone_number"
-                                parts.add(""""$key":"$emailOrPhone"""")
-                                if (verificationCode.length == 6) {
-                                    parts.add(""""verification_code":"$verificationCode"""")
-                                }
-                                if (simVerified) {
-                                    parts.add(""""sim_verified":true""")
-                                }
-                                parts.add(""""username":"$username"""")
-                                parts.add(""""password":"$password"""")
-                                body = "{${parts.joinToString(",")}}"
-                            }
-
-                            val (code, resp, err) = AuthManager.apiPost(endpoint, body)
-
-                            if (code == 200) {
-                                if (tabIndex == 0) {
-                                    val json = JSONObject(resp)
-                                    val token = json.getString("access_token")
-                                    val refresh = json.getString("refresh_token")
-                                    val (pc, pr, pe) = AuthManager.apiGet("/api/user/profile", token)
-                                    if (pc == 200) {
-                                        val profile = JSONObject(pr)
-                                        val session = AuthSession(
-                                            accessToken = token, refreshToken = refresh,
-                                            email = profile.optString("email", emailOrPhone),
-                                            username = profile.getString("username"),
-                                            userId = profile.getInt("id"),
-                                        )
-                                        onLoginSuccess(session)
-                                    }
-                                } else {
-                                    val key = if (isEmailMode) "email" else "phone_number"
-                                    val (lc, lr, le) = AuthManager.apiPost("/api/auth/login",
-                                        """{"$key":"$emailOrPhone","password":"$password","sim_verified":$simVerified}""")
-                                    if (lc == 200) {
-                                        val json = JSONObject(lr)
-                                        val token = json.getString("access_token")
-                                        val refresh = json.getString("refresh_token")
-                                        val session = AuthSession(
-                                            accessToken = token, refreshToken = refresh,
-                                            email = if (isEmailMode) emailOrPhone else "",
-                                            username = username, userId = 0,
-                                        )
-                                        onLoginSuccess(session)
-                                    } else {
-                                        errorMsg = "注册成功，但自动登录失败，请手动登录"
-                                    }
-                                }
-                            } else {
-                                errorMsg = try {
-                                    JSONObject(resp).optString("detail", err.ifEmpty { "请求失败" })
-                                } catch (_: Exception) { err.ifEmpty { "请求失败" } }
-                            }
-                        } catch (e: Exception) {
-                            errorMsg = e.message ?: "未知错误"
-                        }
-                        loading = false
-                    }
-                },
-                modifier = Modifier.fillMaxWidth().height(48.dp),
-                enabled = !loading && emailOrPhone.isNotBlank()
-                        && (simVerified || password.length >= 6)
-                        && (tabIndex == 0 || username.length >= 2)
-            ) {
-                if (loading) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary)
-                } else {
-                    Text(tabIndex.let { if (it == 0) "登录" else "注册" })
-                }
-            }
-        }
     }
 }
 
@@ -4082,17 +3652,17 @@ fun EnvConfigDialog(
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (currentSelection != null) {
-                    TextButton(onClick = { onRemove(env.name) }) {
+                    TextButton(shape = MaterialTheme.shapes.small, onClick = { onRemove(env.name) }) {
                         Text("移除", color = MaterialTheme.colorScheme.error)
                     }
                 }
-                Button(onClick = { onConfirm(env.name, selectedVersion) }) {
+                Button(shape = MaterialTheme.shapes.small, onClick = { onConfirm(env.name, selectedVersion) }) {
                     Text(if (currentSelection != null) "更新" else "添加")
                 }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(shape = MaterialTheme.shapes.small, onClick = onDismiss) {
                 Text("取消")
             }
         }
@@ -4192,7 +3762,7 @@ fun EnvManagerDialog(envSelections: MutableList<EnvSelection>, onDismiss: () -> 
             }
         },
         confirmButton = {
-            Button(onClick = onDismiss) { Text("完成") }
+            Button(shape = MaterialTheme.shapes.small, onClick = onDismiss) { Text("完成") }
         }
     )
 

@@ -1,1 +1,0 @@
-{"tag_name":"v1.3","name":"v1.3","body":"## v1.3\n\n### New\n- file tree: new file/folder buttons\n- long press menu: create file/folder\n\n### Fixed\n- auto provider not showing after login\n- Gradle config cache skip compilation","draft":false,"prerelease":false}

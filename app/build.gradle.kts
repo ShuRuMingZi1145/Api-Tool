@@ -15,14 +15,16 @@ android {
         applicationId = "com.example.apitool"
         minSdk = 24
         targetSdk = 36
-        versionCode = 9
-        versionName = "1.4"
+        versionCode = 10
+        versionName = "1.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
         release {
+            isDebuggable = false
+            signingConfig = signingConfigs.getByName("debug")
             optimization {
                 enable = false
             }
