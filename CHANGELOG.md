@@ -47,7 +47,7 @@
 - 删除客户端的登录 / 注册 / 账户菜单 / 会话云同步代码，以及电话相关权限。
 - 删除内置 AUTO_PROVIDER（连同其中的 API Key），不再预置任何模型；服务商由用户自行添加。
 - 删除仓库中的 server/ 目录、账号辅助脚本与 GitHub Actions 中过时的服务器文案。
-- 线上 apitool-server 容器、systemd 单元、/opt/apitool-server 已清理（旧数据目录 /数据盘/apitool-data 保留）。
+- 线上 apitool-server 容器、systemd 单元、/opt/apitool-server 已清理；旧账号数据目录 /数据盘/apitool-data 已备份至 /数据盘/backups/apitool-data-20261227-192110.tar.gz 后删除。
 - 首次启动：服务商和环境都为空时进入环境向导；只有服务商为空时在首页给出添加引导。
 
 ### 修复
