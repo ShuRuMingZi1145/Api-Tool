@@ -1,5 +1,37 @@
 # 更新日志
 
+## v1.6 — 2026-12-27
+
+### 模块化重构
+- 把单文件 `MainActivity.kt`（约 3900 行）拆分为独立模块：
+  - `data/` — `Models.kt`（ApiProvider / ChatMessage / Conversation / Project / EnvSelection）、`ConfigStorage.kt`、`FileOps.kt`、`SecretStore.kt`（AndroidKeyStore AES/GCM 加密 API Key）
+  - `network/ChatClient.kt` — SSE 流式请求、function calling 往返（最多 6 轮工具调用）
+  - `agent/` — `PathSandbox.kt`（路径沙箱，越界抛 `SandboxViolation`）、`AgentTools.kt`、`OpMarkers.kt`
+  - `runner/CodeRunner.kt` — 统一的脚本 / 终端执行入口，带超时与强制结束
+  - `markdown/Markdown.kt` — Markdown 渲染与语法高亮
+  - `ui/chat`、`ui/ide`、`ui/settings`、`ui/setup` — 各页面 Composable
+- `MainActivity.kt` 现在只保留入口、配置加载与自动保存、权限引导、页面路由（约 620 行）。
+
+### 安全加固
+- API Key 改用 AndroidKeyStore（AES/GCM/NoPadding）加密后存储，内部副本密文、外部导出副本不含密钥。
+- Agent 工具全部经过 `PathSandbox`，禁止访问项目目录之外的路径。
+- `AndroidManifest` 关闭 `allowBackup`，避免配置被系统备份。
+
+### Bug 修复
+- 修复 `CodeRunner.runProcess` 调用处缺少右括号导致整个 IDE 模块无法编译的问题。
+- 修复 AgentTools `definitions()` 的 JSON Schema 参数错位（`path` / `content` 字段缺失）。
+- 修复 `SecretStore.decrypt` 表达式体内 `return` 的编译错误。
+- 修复终端命令无超时永久挂起：改为 60 秒超时 + `destroyForcibly`。
+- 修复运行文件时静默把编辑器内容写回磁盘：改为写入应用私有目录临时脚本，执行完即删。
+- 修复临时脚本写入公共外部存储的越权行为，改写到 `filesDir/scripts`。
+- 修复文件树 `LazyColumn` 缺 key、切项目后编辑器状态残留的问题。
+
+### 测试
+- 新增单元测试：`PathSandboxTest`、`OpMarkersTest`、`FileOpsTest`（共 20 个用例，全部通过）。
+
+### 发布
+- versionName 1.6 / versionCode 11。
+
 ## v1.5 — 2026-12-26
 
 ### UI 重构（Fluent 2 深色）

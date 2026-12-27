@@ -59,17 +59,24 @@
 
 产物：`app/build/outputs/apk/debug/app-debug.apk`
 
-- 版本配置在 [app/build.gradle.kts](app/build.gradle.kts)：`versionName = "1.5"`、`versionCode = 10`、`minSdk = 24`、`targetSdk = 36`。
+- 版本配置在 [app/build.gradle.kts](app/build.gradle.kts)：`versionName = "1.6"`、`versionCode = 11`、`minSdk = 24`、`targetSdk = 36`。
 - 如果 Gradle 配置缓存导致改动没编进去，可先 `./gradlew.bat clean assembleDebug`。
 
 ## 目录结构
 
 ```
 app/src/main/java/com/example/apitool/
-  MainActivity.kt          # 入口、页面、Agent、文件操作、代码运行器
+  MainActivity.kt          # 入口、配置加载与自动保存、权限引导、页面路由
+  data/                    # 数据模型、配置存储、文件操作、密钥加密
+  network/ChatClient.kt    # SSE 流式请求与 function calling
+  agent/                   # 路径沙箱、Agent 工具、文本指令解析
+  runner/CodeRunner.kt     # 脚本 / 终端执行入口（带超时）
+  markdown/Markdown.kt     # Markdown 渲染与语法高亮
+  ui/chat/ ui/ide/ ui/settings/ ui/setup/   # 各页面 Composable
   ui/theme/Theme.kt        # Fluent 2 深色主题 tokens / shapes / typography
 app/src/main/assets/python/ # 内嵌 Python 3.13 (ARM64)
 app/src/main/res/          # 图标、主题 XML、资源
+app/src/test/              # 单元测试（沙箱、指令解析、文件操作）
 docs/app-icon-prompt.md    # 给 GPT 的 App 图标生成提示词
 ```
 
@@ -90,6 +97,7 @@ docs/app-icon-prompt.md    # 给 GPT 的 App 图标生成提示词
 - 除 Python / Shell / JavaScript 外，运行其他语言前需要自行安装 Termux 和对应工具链。
 - 运行代码与 Agent 改文件前请先保存重要数据；模型生成内容需自行核对。
 - 所有数据都在本机，没有跨设备同步或账号备份。
+- API Key 使用 AndroidKeyStore 加密存储；Agent 的文件操作被限制在当前项目目录内。
 
 ## 其他
 
